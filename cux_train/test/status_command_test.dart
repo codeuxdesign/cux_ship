@@ -190,14 +190,19 @@ void main() {
       );
     });
 
-    test('a candidate it was not given', () {
+    test('a candidate it was not given and cannot find', () {
+      // Nothing is recorded at internal, so the default has no answer — and
+      // the refusal says where it looked and which flag replaces it.
       return expectLater(
         _status(['--release', '1.9.13']),
         throwsA(
           isA<UsageException>().having(
             (e) => e.message,
             'message',
-            allOf(contains('--build'), contains('refs/buildnumbers')),
+            allOf(
+              contains('--build'),
+              contains('promoted/<destination>/internal/v1.9.13+N'),
+            ),
           ),
         ),
       );

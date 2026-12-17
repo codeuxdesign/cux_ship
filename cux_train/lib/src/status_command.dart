@@ -34,8 +34,8 @@ class StatusCommand extends CandidateCommand {
     refuseStrayArguments();
 
     final table = readTable();
-    final build = candidateBuild();
     final release = candidateRelease();
+    final build = candidateBuild(version: release);
 
     final grid = StatusGrid.of(
       table: table,

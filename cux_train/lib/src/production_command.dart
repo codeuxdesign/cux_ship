@@ -55,8 +55,8 @@ class ProductionCommand extends PromotingCommand {
   Future<void> run() async {
     refuseStrayArguments();
     final table = readTable();
-    final build = candidateBuild();
     final version = candidateRelease();
+    final build = candidateBuild(version: version);
     final uploadedTag = uploadedTagFor(version: version, build: build);
 
     final selection = selectionFor(table, Stage.production);

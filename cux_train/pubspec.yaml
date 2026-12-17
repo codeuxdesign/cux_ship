@@ -78,6 +78,13 @@ dependencies:
   # argument grammars — `--flag=value`, `--no-flag`, `--` — should not come
   # from two parsers a major version apart.
   args: ^2.4.0
+  # **For the two facts about where git-buildnumber keeps a commit's number**
+  # — the notes ref and the fetch that brings it — which `internal` reads when
+  # `--build` is left out. Taken from the package that writes them rather than
+  # copied, so a layout change cannot leave this reading the old place and
+  # reporting every commit as unnumbered. 0.1.0 is the first release, and the
+  # one consumers already pin.
+  cux_buildnumber: ^0.1.0
   # **dev.9, because dev.8 does not contain the library this names.** The
   # constraint said `^4.5.0-dev.8` from the day `provenance.dart` was added,
   # and that file landed *after* dev.8 was published — under the same version

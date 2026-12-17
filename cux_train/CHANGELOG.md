@@ -37,6 +37,17 @@ answers at once, so `internal` resumes by looking rather than by remembering.
 
 ### Changed
 
+**`--build` and `--release` may be left out, and each is then read from the
+one place that knows it.** The release is the app's pubspec version, found as
+`cux_ship` finds the app. The build is HEAD's git-buildnumber for `internal`,
+fetched first and never claimed, and for every other verb the newest build of
+the release with a `promoted/…/internal/` record — not the newest `uploaded/`
+tag, which in a consumer that uploads a development build on every push is
+routinely one nobody is releasing. Each refuses, naming its flag, when its
+source has no answer; neither falls back to the other. An explicitly empty
+`--release` is still refused rather than read from the pubspec. A new
+dependency on `cux_buildnumber` for its notes ref and fetch arguments.
+
 **`gates:` is keyed by the stage that runs them.** It was a flat list, on the
 argument that `production` runs every gate it has so a key would be
 documentation the parser enforced without reading — true of one verb and false
