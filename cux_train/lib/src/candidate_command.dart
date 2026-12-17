@@ -344,9 +344,11 @@ abstract class CandidateCommand extends Command<void> {
   /// then `app-dir` in `.cux-ship.yaml`, then the root itself. Read here
   /// rather than through `cux_ship`, which does not export its project
   /// resolution, and with its pattern for the line, so the two cannot
-  /// disagree about what `version: 1.9.13+167` names. What `cux_ship` does
-  /// beyond that — inferring an app directory nobody declared — is
-  /// deliberately not copied: a release found by searching is a guess.
+  /// disagree about what `version: 1.9.13+167` names. What `cux_ship` checks
+  /// beyond that is not copied: it resolves against the git top level where
+  /// this uses [root], and it refuses an `app-dir` that is missing, outside
+  /// the repository or not a string, where this refuses only when no pubspec
+  /// is found there.
   ///
   /// **The `+build` half is dropped, not used.** It is the pubspec's own
   /// counter, which a consumer with git-buildnumber does not ship under:
