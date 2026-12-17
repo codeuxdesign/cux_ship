@@ -28,6 +28,7 @@ library;
 
 import 'dart:io';
 
+import 'candidate_command.dart';
 import 'destinations.dart';
 import 'evidence_wait.dart';
 import 'operator_console.dart';
@@ -87,12 +88,21 @@ class InternalCommand extends PromotingCommand {
       'Dispatch the build, perform the steps this machine owns, and wait for '
       'the destinations somebody else fills.';
 
+  /// HEAD's number, because this stage dispatches HEAD and builds HEAD.
+  ///
+  /// The other verbs' default — the newest build recorded at internal — is the
+  /// one answer this verb cannot use: it is the stage that writes those
+  /// records, so on a first run there are none, and on a re-cut the newest is
+  /// the build being replaced.
+  @override
+  CandidateBuildSource get buildSource => CandidateBuildSource.head;
+
   @override
   Future<void> run() async {
     refuseStrayArguments();
     final table = readTable();
-    final build = candidateBuild();
     final version = candidateRelease();
+    final build = candidateBuild(version: version);
     final timeout = _timeout();
 
     final selection = selectionFor(table, Stage.internal);

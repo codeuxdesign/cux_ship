@@ -20,8 +20,10 @@ library;
 import 'dart:io';
 
 import 'package:args/command_runner.dart';
+import 'package:cux_buildnumber/cux_buildnumber.dart' show fetchArgs, refsNotes;
 import 'package:cux_ship/provenance.dart' show Git;
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
 
 import 'destinations.dart';
 import 'promotion_ledger.dart';
@@ -37,6 +39,32 @@ import 'promotion_record.dart';
 /// that learns the word. That release does not exist yet and may never be cut,
 /// which §4 records as "a tolerable end state rather than a broken one".
 const String defaultTableFile = '.cux-train.yaml';
+
+/// Where a verb's build comes from when `--build` is not given.
+///
+/// **Two sources, and which one is the verb's, never a fallback between
+/// them.** Each answers a different question, and a verb that asked the second
+/// when the first had no answer would be running for a build it was not about
+/// — absence and a wrong answer looking alike, which is the failure the flag
+/// was made required to prevent.
+enum CandidateBuildSource {
+  /// The number git-buildnumber allocated for HEAD.
+  ///
+  /// `internal`'s, because that stage is about the commit it is run on: it
+  /// dispatches HEAD and builds HEAD. Read, never claimed — allocating pushes
+  /// a ref, and that happens before the gates and the confirmation.
+  head,
+
+  /// The newest build of the release that a destination recorded at
+  /// `internal`.
+  ///
+  /// Every later verb's, because they promote what that stage sent. **Not the
+  /// newest `uploaded/` tag**, which is what the donor reads: in a consumer
+  /// whose every push to `main` uploads a development build, that tag is
+  /// routinely one nobody is releasing. A `promoted/…/internal/` record is only
+  /// ever written by a run of this train, so the newest one is the candidate.
+  recordedAtInternal,
+}
 
 /// A verb that is about one build of one release.
 ///
@@ -56,15 +84,16 @@ abstract class CandidateCommand extends Command<void> {
         'build',
         valueHelp: 'N',
         help:
-            'The build this run is about. Required: the candidate is named, '
-            'never guessed.',
+            'The build this run is about. Defaults to HEAD\'s git-buildnumber '
+            'for `internal`, and to the newest build of the release recorded '
+            'at internal for every other verb.',
       )
       ..addOption(
         'release',
         valueHelp: 'X.Y.Z',
         help:
-            'The release this run is about. Required, for the same reason as '
-            '--build.',
+            'The release this run is about. Defaults to the version in the '
+            'app\'s pubspec.yaml.',
       )
       ..addOption(
         'table',
@@ -81,6 +110,13 @@ abstract class CandidateCommand extends Command<void> {
   final String root;
 
   final Git Function(String) _openGit;
+
+  /// Where this verb's build comes from when `--build` is not given.
+  ///
+  /// [CandidateBuildSource.recordedAtInternal] unless a verb says otherwise;
+  /// `internal` is the one that does.
+  CandidateBuildSource get buildSource =>
+      CandidateBuildSource.recordedAtInternal;
 
   /// The git handle for [directory], through whatever this command was given.
   ///
@@ -165,23 +201,18 @@ abstract class CandidateCommand extends Command<void> {
     return DestinationTable.parse(yaml, source: path);
   }
 
-  /// The build named by `--build`.
-  int candidateBuild() {
+  /// The build named by `--build`, or the one [buildSource] finds for
+  /// [version].
+  ///
+  /// [version] is [candidateRelease]'s answer, so that is asked first: a build
+  /// recorded at internal is looked for under the release it belongs to.
+  int candidateBuild({required String version}) {
     final declared = argResults!['build'] as String?;
     if (declared == null) {
-      // **The refusal names what will replace it.** §3 gives the candidate two
-      // sources — `--build N`, or the number `refs/buildnumbers` allocated for
-      // the tip of `stable` — and expressly not the newest `uploaded/` tag,
-      // which §2 shows is routinely a pull request's. The second source is not
-      // wired yet, so the flag is required; saying so here is what stops the
-      // next reader from assuming the omission is the design.
-      usageException(
-        '$name needs the build it is about: --build N. A release is keyed by '
-        'version and every number under it is a build, so a run for no '
-        'particular build would name numbers nothing could be compared '
-        'against. (Reading it from `refs/buildnumbers` for the tip of '
-        '`stable`, which the plan also allows, is not wired yet.)',
-      );
+      return switch (buildSource) {
+        CandidateBuildSource.head => _headBuild(),
+        CandidateBuildSource.recordedAtInternal => _recordedBuild(version),
+      };
     }
     // **The digits are checked before they are parsed**, for the reason
     // `PromotionRecord.parse` gives: `int.tryParse` reads `0x10` as sixteen,
@@ -196,17 +227,106 @@ abstract class CandidateCommand extends Command<void> {
     return build;
   }
 
-  /// The release named by `--release`.
+  /// The number git-buildnumber allocated for HEAD, after asking the remote.
+  ///
+  /// **Fetched first, as `buildnumber get` does**, because the numbers live
+  /// in refs a default clone does not carry: a checkout that has not fetched
+  /// them would report every commit as unnumbered, and the advice that
+  /// follows — claim one — would then allocate a second number for a commit
+  /// that already has one.
+  ///
+  /// The fetch arguments and the notes ref are `cux_buildnumber`'s own, so the
+  /// layout is written down in one place. The remote follows its environment
+  /// too: `GIT_FETCH_REMOTE`, then `GIT_REMOTE`, then `origin`.
+  int _headBuild() {
+    final git = _openGit(root);
+    final remote = _fetchRemote();
+    final shallow =
+        git.run(['rev-parse', '--is-shallow-repository'], allowFailure: true) ==
+        'true';
+    if (!git.ok(fetchArgs(remote: remote, shallow: shallow))) {
+      usageException(
+        '$name needs the build it is about, and without --build it asks '
+        'git-buildnumber for HEAD\'s — which needs a fetch from `$remote`, '
+        'and that failed. Pass --build N, or try again once `$remote` '
+        'answers.',
+      );
+    }
+    final note = git.run([
+      'notes',
+      '--ref=$refsNotes',
+      'show',
+      'HEAD',
+    ], allowFailure: true);
+    if (note.isEmpty) {
+      usageException(
+        '$name needs the build it is about, and HEAD has no build number: '
+        'git-buildnumber has allocated none for it, here or on `$remote`. '
+        'Claim one with `buildnumber generate`, or pass --build N.',
+      );
+    }
+    final build = _digits.hasMatch(note) ? int.tryParse(note) : null;
+    if (build == null) {
+      usageException(
+        'HEAD\'s build-number note reads `$note`, which is not a number. Pass '
+        '--build N.',
+      );
+    }
+    return build;
+  }
+
+  /// `cux_buildnumber`'s fetch remote, read from the same variables it reads.
+  static String _fetchRemote() {
+    final env = Platform.environment;
+    for (final key in const ['GIT_FETCH_REMOTE', 'GIT_REMOTE']) {
+      final value = env[key];
+      if (value != null && value.isNotEmpty) {
+        return value;
+      }
+    }
+    return 'origin';
+  }
+
+  /// The newest build of [version] a destination recorded at `internal`.
+  ///
+  /// **`promoted/` only.** A `refused/` record says a destination turned the
+  /// build down, and promoting it onward is the one thing that record exists
+  /// to stop.
+  int _recordedBuild(String version) {
+    int? newest;
+    for (final ref in promotionRefs(_openGit(root))) {
+      final record = PromotionRecord.parse(ref, source: 'git tag');
+      if (record.stage == Stage.internal &&
+          record.outcome == PromotionOutcome.handedOver &&
+          record.version == version &&
+          (newest == null || record.build > newest)) {
+        newest = record.build;
+      }
+    }
+    if (newest == null) {
+      usageException(
+        '$name needs the build it is about, and no build of $version has a '
+        'record at internal in this checkout — there is no '
+        '`promoted/<destination>/internal/v$version+N` tag. Run `internal` '
+        'first, fetch the tags if it ran elsewhere, or pass --build N.',
+      );
+    }
+    return newest;
+  }
+
+  /// The release named by `--release`, or the app's pubspec version.
   String candidateRelease() {
     final declared = argResults!['release'] as String?;
-    if (declared == null || declared.trim().isEmpty) {
+    if (declared == null) {
+      return _pubspecRelease();
+    }
+    if (declared.trim().isEmpty) {
+      // An empty value is somebody's typing, not an absence: a shell variable
+      // that expanded to nothing. Reading the pubspec instead would run for a
+      // release they did not name.
       usageException(
-        '$name needs the release it is about: --release X.Y.Z. A build '
-        'number does not say which release it belongs to — one version is two '
-        'dozen builds — so an answer without it is a page of numbers nobody '
-        'can file. (It is not read from the `uploaded/` tag for the build, '
-        'because that tag\'s name is the consumer\'s convention rather than '
-        'this package\'s to parse.)',
+        '--release was given an empty value. Name the release — --release '
+        'X.Y.Z — or leave the flag out to read it from pubspec.yaml.',
       );
     }
     // **Trimmed, because the whitespace was reaching the comparison.** Only an
@@ -216,6 +336,70 @@ abstract class CandidateCommand extends Command<void> {
     // with none. Trimming is not guessing at what was meant: there is no
     // version whose name has a space at either end.
     return declared.trim();
+  }
+
+  /// The version in the app's `pubspec.yaml`, without its `+build`.
+  ///
+  /// **The app is found the way `cux_ship` finds it**: `CUX_SHIP_APP_DIR`,
+  /// then `app-dir` in `.cux-ship.yaml`, then the root itself. Read here
+  /// rather than through `cux_ship`, which does not export its project
+  /// resolution, and with its pattern for the line, so the two cannot
+  /// disagree about what `version: 1.9.13+167` names. What `cux_ship` does
+  /// beyond that — inferring an app directory nobody declared — is
+  /// deliberately not copied: a release found by searching is a guess.
+  ///
+  /// **The `+build` half is dropped, not used.** It is the pubspec's own
+  /// counter, which a consumer with git-buildnumber does not ship under:
+  /// AuthPass's reads 167 where its builds are numbered in the two thousands.
+  String _pubspecRelease() {
+    final appDir = _appDir();
+    final pubspec = File(p.join(root, appDir, 'pubspec.yaml'));
+    final where = p.join(appDir, 'pubspec.yaml');
+    if (!pubspec.existsSync()) {
+      usageException(
+        '$name needs the release it is about, and without --release it reads '
+        'the version from $where — which does not exist. Pass --release '
+        'X.Y.Z, or declare the app\'s directory as `app-dir` in '
+        '.cux-ship.yaml.',
+      );
+    }
+    final match = _versionLine.firstMatch(pubspec.readAsStringSync());
+    if (match == null) {
+      usageException(
+        '$name needs the release it is about, and $where has no '
+        '`version: X.Y.Z` line to read it from. Pass --release X.Y.Z.',
+      );
+    }
+    return match.group(1)!;
+  }
+
+  /// `cux_ship`'s pattern for the pubspec's version line.
+  static final _versionLine = RegExp(
+    r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)(?:\+([0-9]+))?',
+    multiLine: true,
+  );
+
+  /// The app's directory relative to [root], or `''` for the root itself.
+  String _appDir() {
+    final fromEnv = Platform.environment['CUX_SHIP_APP_DIR'];
+    if (fromEnv != null && fromEnv.isNotEmpty) {
+      return fromEnv;
+    }
+    final config = File(p.join(root, '.cux-ship.yaml'));
+    if (!config.existsSync()) {
+      return '';
+    }
+    final Object? yaml;
+    try {
+      yaml = loadYaml(config.readAsStringSync());
+    } on YamlException catch (error) {
+      usageException(
+        '.cux-ship.yaml could not be read for its app-dir: ${error.message}. '
+        'Pass --release X.Y.Z.',
+      );
+    }
+    final declared = yaml is YamlMap ? yaml['app-dir'] : null;
+    return declared is String ? declared : '';
   }
 
   /// Every promotion record for [build] of [version], read from [root].
