@@ -41,9 +41,10 @@ answers at once, so `internal` resumes by looking rather than by remembering.
 one place that knows it.** The release is the app's pubspec version, found as
 `cux_ship` finds the app. The build is HEAD's git-buildnumber for `internal`,
 fetched first and never claimed, and for every other verb the newest build of
-the release with a `promoted/…/internal/` record — not the newest `uploaded/`
-tag, which in a consumer that uploads a development build on every push is
-routinely one nobody is releasing. Each refuses, naming its flag, when its
+the release that finished `internal`: recorded by every destination whose
+internal step the train performs, and refused by none. Not the newest
+`uploaded/` tag, which in a consumer that uploads a development build on every
+push is routinely one nobody is releasing. Each refuses, naming its flag, when its
 source has no answer; neither falls back to the other. An explicitly empty
 `--release` is still refused rather than read from the pubspec. A new
 dependency on `cux_buildnumber` for its notes ref and fetch arguments.

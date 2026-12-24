@@ -102,7 +102,7 @@ class InternalCommand extends PromotingCommand {
     refuseStrayArguments();
     final table = readTable();
     final version = candidateRelease();
-    final build = candidateBuild(version: version);
+    final build = candidateBuild(version: version, table: table);
     final timeout = _timeout();
 
     final selection = selectionFor(table, Stage.internal);

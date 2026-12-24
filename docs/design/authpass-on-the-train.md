@@ -175,14 +175,16 @@ Only the facts the design rests on.
   audiences — does not hold in AuthPass as it stands, and two things follow
   that the rest of this document is written to:
 
-  1. **The release candidate has to be named, never inferred from the highest
-     tag.** `--build N` explicitly, or the number allocated for the commit at
-     the tip of `stable`, read from `refs/buildnumbers`. `uploaded/` is
-     corroboration only — §5 says the same thing for a different reason, and
-     §3 and §8 must not quietly use it as the anchor.
+  1. **The release candidate must never be inferred from the highest
+     `uploaded/` tag.** `--build N` names it. Without the flag, `internal`
+     takes the number allocated for the commit it dispatches, and every later
+     verb takes the build that finished `internal`; §3 gives the rule in full.
+     `uploaded/` is corroboration only — §5 says the same thing for a
+     different reason, and §3 and §8 must not quietly use it as the anchor.
 
-     **That rule was checked against 1.9.13, and four independent sources
-     agree on 2196.** [V, 12 November 2026] `origin/stable`'s tip is
+     **That the commit's allocated number is the right one was checked against
+     1.9.13, and four independent sources agree on 2196.** [V, 12 November
+     2026] `origin/stable`'s tip, which is the commit that was dispatched, is
      `50f5d63f`; `refs/buildnumbers/commits` carries
      `buildnumber: 2196 (increment) at commit 50f5d63f…`; the only tag at that
      commit is `uploaded/v1.9.13+2196`; the artifact server's manifest for
@@ -383,9 +385,24 @@ candidate (below) is named as such — snap `stable` holds 1940 where the
 candidate is 2196 — and never normalised
 away, because that difference is the thing worth seeing.
 
-**Which build the run is about — the candidate — is named, not guessed.**
-`--build N`, or the number `refs/buildnumbers` allocated for the commit at the
-tip of `stable`. Not the newest `uploaded/` tag, which §2 shows is routinely a
+**Which build the run is about — the candidate — is read, not guessed.**
+`--build N` names it. Left out, each verb has one source and no fallback:
+
+- `internal` takes the number git-buildnumber allocated for HEAD, because HEAD
+  is what it dispatches and builds. It reads the number and never claims one.
+- Every other verb takes the newest build of the release that finished
+  `internal`: every destination whose internal step the train performs has a
+  `promoted/…/internal/` record of it, and none has a `refused/` one. A `wait`
+  row is not asked for, because what the wait sees is not recorded.
+
+An earlier version of this plan read the number at the tip of `stable` for
+every verb. That names the last commit dispatched whether or not it got
+anywhere, and it puts one consumer's branch name into the train. The records
+say what actually reached the destinations. *Every* destination rather than
+any, because `internal --store direct:macos` from a `main` that has moved on
+records one row at a number the others never had.
+
+Neither source is the newest `uploaded/` tag, which §2 shows is routinely a
 pull request's.
 
 ### `ready`
@@ -403,9 +420,9 @@ is exactly a readiness question nobody can currently ask. For build N:
 - `direct:macos` exists (the step people forget, because CI does not do it) —
   and note that it has no `.manifest.json`, so this one row is checked by the
   artifact's presence and name alone (§5);
-- the candidate resolves: `--build N` was given, or `stable`'s tip has an
-  allocated number. A bare `ready` with neither **refuses** rather than taking
-  the newest `uploaded/` tag.
+- the candidate resolves: `--build N` was given, or a build of the release has
+  finished `internal`. A bare `ready` with neither **refuses** rather than
+  taking the newest `uploaded/` tag.
 
 ### `internal`
 
@@ -937,8 +954,8 @@ What exists after it:
   that need no credential (artifact server URLs). Mostly `pending` on day one;
   that is honest.
 - `production --dry-run`: the README checklist, generated **for the named
-  candidate** (§3: `--build N`, or `stable`'s tip), with artifact names, URLs
-  and consoles filled in. Not for the newest `uploaded/` tag — §2 shows that is
+  candidate** (§3: `--build N`, or the build that finished `internal`), with
+  artifact names, URLs and consoles filled in. Not for the newest `uploaded/` tag — §2 shows that is
   usually a pull request's build, for which most destinations have no artifact
   at all.
 - `production` for real: walks the manual steps and records each. **The

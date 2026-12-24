@@ -42,7 +42,7 @@ class ReadyCommand extends CandidateCommand {
 
     final table = readTable();
     final release = candidateRelease();
-    final build = candidateBuild(version: release);
+    final build = candidateBuild(version: release, table: table);
 
     final readiness = Readiness.of(
       table: table,

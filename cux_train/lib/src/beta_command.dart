@@ -36,7 +36,7 @@ class BetaCommand extends PromotingCommand {
     refuseStrayArguments();
     final table = readTable();
     final version = candidateRelease();
-    final build = candidateBuild(version: version);
+    final build = candidateBuild(version: version, table: table);
 
     final selection = selectionFor(table, Stage.beta);
 

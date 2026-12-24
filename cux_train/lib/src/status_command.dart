@@ -35,7 +35,7 @@ class StatusCommand extends CandidateCommand {
 
     final table = readTable();
     final release = candidateRelease();
-    final build = candidateBuild(version: release);
+    final build = candidateBuild(version: release, table: table);
 
     final grid = StatusGrid.of(
       table: table,
