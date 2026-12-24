@@ -955,9 +955,9 @@ What exists after it:
   that is honest.
 - `production --dry-run`: the README checklist, generated **for the named
   candidate** (§3: `--build N`, or the build that finished `internal`), with
-  artifact names, URLs and consoles filled in. Not for the newest `uploaded/` tag — §2 shows that is
-  usually a pull request's build, for which most destinations have no artifact
-  at all.
+  artifact names, URLs and consoles filled in. Not for the newest `uploaded/`
+  tag — §2 shows that is usually a pull request's build, for which most
+  destinations have no artifact at all.
 - `production` for real: walks the manual steps and records each. **The
   release is performed exactly as today — by hand — but ordered, resumable and
   recorded.**

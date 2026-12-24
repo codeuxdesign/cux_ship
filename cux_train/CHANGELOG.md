@@ -44,10 +44,11 @@ fetched first and never claimed, and for every other verb the newest build of
 the release that finished `internal`: recorded by every destination whose
 internal step the train performs, and refused by none. Not the newest
 `uploaded/` tag, which in a consumer that uploads a development build on every
-push is routinely one nobody is releasing. Each refuses, naming its flag, when its
-source has no answer; neither falls back to the other. An explicitly empty
-`--release` is still refused rather than read from the pubspec. A new
-dependency on `cux_buildnumber` for its notes ref and fetch arguments.
+push is routinely one nobody is releasing. Each refuses, naming its flag, when
+its source has no answer; neither falls back to the other. An explicitly empty
+`--release` is still refused rather than read from the pubspec, and so is a
+version bumped but not committed where the build is HEAD's. A new dependency on
+`cux_buildnumber` for its notes ref and fetch arguments.
 
 **`gates:` is keyed by the stage that runs them.** It was a flat list, on the
 argument that `production` runs every gate it has so a key would be
