@@ -629,7 +629,8 @@ it anyway, and then needs no flight.
 ***What's new* comes from `CHANGELOG.md`**, or another file with `--changelog`,
 in every language the listing has. An entry marked `[windows]` is for this Store,
 `CHANGELOG.de-DE.md` is the translation for `de-de`, and the Store allows 1500
-characters. The rest of the listing stays as it is.
+characters. `cux_ship verify` checks that ahead of time when `.cux-ship.yaml` has
+a `microsoft:` block. The rest of the listing stays as it is.
 
 **It stops when the price could be lost.** A submission replaces the whole
 document, price included. For an app priced per market Microsoft reports a price

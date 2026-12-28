@@ -14,6 +14,10 @@ could make a paid app free. The app has to have been published once from Partner
 Center. Nothing has been submitted with it yet; a dry run against a real app
 works.
 
+**`verify` checks the length of the notes for Windows**, 1500 characters, in a
+project with a `microsoft:` block in `.cux-ship.yaml`. In any other project
+nothing changes.
+
 ### Fixed
 
 **Notes for Windows may name Android.** The refusal of App Review Guideline

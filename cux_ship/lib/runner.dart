@@ -2399,6 +2399,14 @@ class VerifyCommand extends Command<void> {
       notesLocales.add('en-US');
     }
 
+    // Windows only for a project that says it is in the Microsoft Store. An
+    // entry without a prefix reaches every platform, so anybody else's longer
+    // notes would be refused for a store they never see.
+    final limits = {
+      ...defaultReleaseNotesLimits,
+      if (config.microsoft != null) ...{'windows': microsoftReleaseNotesLimit},
+    };
+
     final problems = <ReleaseProblem>[
       ..._declarationProblems(
         config,
@@ -2406,7 +2414,7 @@ class VerifyCommand extends Command<void> {
         appStoreTrees.isEmpty ? null : appStoreTrees.values.first,
         play,
       ),
-      if (changelog != null) ...checkChangelogFile(changelog),
+      if (changelog != null) ...checkChangelogFile(changelog, limits: limits),
       // **The version about to ship has a section.** checkChangelogFile walks
       // the headings the file has, so the one it lacks is the one it cannot
       // report — and the uploaders refuse that version late, on Play after the
@@ -2429,6 +2437,7 @@ class VerifyCommand extends Command<void> {
           changelog,
           locales: notesLocales,
           version: project.versionName,
+          limits: limits,
         ),
       for (final MapEntry(key: platform, value: tree)
           in appStoreTrees.entries) ...[

@@ -106,6 +106,34 @@ void main() {
     expect('${result.stderr}', isNot(contains('9.9.9')));
   });
 
+  test('the Microsoft limit counts for a project in that Store only', () {
+    _write('pubspec.yaml', 'name: consumer\nversion: 1.0.1+2\n');
+    const play = 'play:\n  locales: [en-US, de-DE]\n';
+    String notes(int length) =>
+        '## 1.0.1\n\n- [windows] ${'x' * (length - 2)}\n- [android] Yes.\n';
+    _write('CHANGELOG.md', notes(1501));
+    _write('CHANGELOG.de-DE.md', notes(1502));
+
+    // Without it, not a word about a store the project is not in.
+    _write('.cux-ship.yaml', play);
+    expect('${_verify([]).stderr}', isNot(contains('windows')));
+
+    _write('.cux-ship.yaml', '${play}microsoft:\n  app-id: 9X\n');
+    final over = _verify([]);
+    expect(over.exitCode, 1);
+    expect(
+      '${over.stderr}',
+      allOf(
+        contains('CHANGELOG.md § 1.0.1 → windows: filtered to 1501'),
+        contains('CHANGELOG.de-DE.md § 1.0.1 → windows: filtered to 1502'),
+      ),
+    );
+
+    _write('CHANGELOG.md', notes(1500));
+    _write('CHANGELOG.de-DE.md', notes(1500));
+    expect('${_verify([]).stderr}', isNot(contains('windows')));
+  });
+
   group('release notes per locale', () {
     // A repository declaring two App Store locales, with the tree for them —
     // the How It Went shape on the day of the 409.
