@@ -227,6 +227,12 @@ API cannot upload to a submission made there, and Microsoft's CLI tells its user
 to delete it. There is no package in it to lose, and refusing would stop the
 first upload to every flight.
 
+**"This same build" is asked without the fourth number**, which the Store may
+change. A package whose version Microsoft has not read yet is recognized by its
+file name, which is why the upload names it after its version. When that is read
+is unmeasured. A submission about to be deleted is read once more after the
+confirmation, and one that changed by then is left alone.
+
 What is *published* is asked first: this same build exits 0, and a higher one
 for the same processor is a refusal, since no tester would be offered the lower.
 

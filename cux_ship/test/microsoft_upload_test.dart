@@ -20,6 +20,7 @@ import 'package:test/test.dart';
 import 'cli_snapshot.dart';
 
 const _appId = '9TESTAPP';
+const _storeName = '1234Example.App_2.0.2196.0_x64.msix';
 const _signature = 'c2ln+bmF0/dXJl';
 
 typedef _Json = Map<String, Object?>;
@@ -61,6 +62,10 @@ class _FakeStore {
 
   final _blocks = <String, Uint8List>{};
   Uint8List? blob;
+
+  /// How long after the commit the state was first asked for.
+  final _sinceCommit = Stopwatch();
+  Duration? firstAsked;
   final blobAuthorizations = <String?>[];
   int largestBlock = 0;
 
@@ -208,6 +213,7 @@ class _FakeStore {
           return (409, {'message': 'not a draft'});
         }
         one['status'] = 'CommitStarted';
+        _sinceCommit.start();
         if (!_zipHasEverything(one)) {
           afterCommit = ['CommitFailed'];
           (one['statusDetails']! as Map)['errors'] = [
@@ -217,6 +223,7 @@ class _FakeStore {
         return (202, {'status': 'CommitStarted'});
       }
       if (path == '$address/status') {
+        firstAsked ??= _sinceCommit.elapsed;
         if (one['status'] == 'CommitStarted' && afterCommit.isNotEmpty) {
           one['status'] = afterCommit.removeAt(0);
         }
@@ -351,6 +358,8 @@ void main() {
     MicrosoftUploadDefaults? defaults,
     void Function()? record,
     Duration pollFor = const Duration(minutes: 1),
+    Duration pollEvery = Duration.zero,
+    void Function()? confirm,
   }) async {
     final path = '${dir.path}/$file';
     File(path).writeAsBytesSync(bytes ?? _msix());
@@ -368,11 +377,14 @@ void main() {
             buildNumber: '2196',
           ),
       client: () => client,
-      confirm: (_) => store.writes.add('confirm'),
+      confirm: (_) {
+        store.writes.add('confirm');
+        confirm?.call();
+      },
       record: record ?? () => store.writes.add('record'),
       out: out,
       err: err,
-      pollEvery: Duration.zero,
+      pollEvery: pollEvery,
       pollFor: pollFor,
     );
     return (code: code, out: '$out', err: '$err');
@@ -390,7 +402,7 @@ void main() {
       expect(result.code, 0);
       expect(result.out, contains('Microsoft accepted 2.0.2196.0'));
       final zip = ZipDecoder().decodeBytes(store.blob!);
-      expect(zip.files.single.name, 'app.msix');
+      expect(zip.files.single.name, _storeName);
       expect(zip.files.single.readBytes(), package);
       expect(store.pending!['status'], 'PreProcessing');
     });
@@ -428,7 +440,7 @@ void main() {
       expect(sentPackages().map((o) => (o['fileName'], o['fileStatus'])), [
         ('old.msix', 'PendingDelete'),
         ('old.msix', 'Uploaded'),
-        ('app.msix', 'PendingUpload'),
+        (_storeName, 'PendingUpload'),
       ]);
     });
 
@@ -503,10 +515,7 @@ void main() {
       for (final result in [await upload(), await upload()]) {
         expect(result.out + result.err, isNot(contains('sig=')));
       }
-      expect(
-        '${const UploadAddress('https://x/?sig=a')}',
-        isNot(contains('=')),
-      );
+      expect('${const UploadAddress('https://x/?sig=a')}', 'an upload address');
       // Nor sends it back, in a run that gets as far as sending something.
       await upload();
       expect(store.sent, isNot(contains('fileUploadUrl')));
@@ -659,6 +668,39 @@ void main() {
       expect(result.out, contains('flight Testers already has 2.0.2196.0'));
     });
 
+    test('the fourth number is the Store\'s own', () async {
+      for (final version in ['2.0.2196.1', '2.0.2196.0']) {
+        store.published = store.submission('1', 'Published', [
+          _package(version),
+        ]);
+        expect((await upload()).code, 0, reason: version);
+
+        store.published = null;
+        await pendingIs('Certification', [_package(version)]);
+        expect((await upload()).code, 0, reason: version);
+        store.pending = null;
+      }
+      expect(store.writes, isEmpty);
+    });
+
+    test('one that changed since it was looked at is kept', () async {
+      for (final change in [
+        () => store.pending!['status'] = 'Certification',
+        () => (store.pending!['flightPackages']! as List<_Json>).add(
+          _package('2.0.2100.0'),
+        ),
+      ]) {
+        store.writes.clear();
+        await pendingIs('PendingCommit', []);
+
+        final result = await upload(confirm: change);
+
+        expect(result.code, 1);
+        expect(result.err, contains('changed in the meantime'));
+        expect(store.writes, ['confirm']);
+      }
+    });
+
     test('a build older than what testers have is refused', () async {
       store.published = store.submission('1', 'Published', [
         _package('2.0.2197.0'),
@@ -750,6 +792,33 @@ void main() {
       expect(store.pending, isNotNull);
     });
 
+    test('that says no to a draft is not followed by looking', () async {
+      store.failOnce('create', 409, after: true);
+
+      final result = await upload();
+
+      expect(result.err, contains('refused (409)'));
+      expect(result.err, isNot(contains('--replace-pending')));
+    });
+
+    test('is a draft that cannot be used, which is deleted', () async {
+      for (final (body, what) in [
+        ('{"id":"new1","flightPackages":[]}', 'without an address'),
+        (
+          '{"id":"new2","flightPackages":["x"],"fileUploadUrl":"http://x"}',
+          'cannot read',
+        ),
+      ]) {
+        store.failOnce('create', 200, after: true, body: body);
+
+        final result = await upload();
+
+        expect(result.code, 1);
+        expect(result.err, contains(what));
+        expect(store.pending, isNull);
+      }
+    });
+
     test('to create is given up in the end', () async {
       for (var i = 0; i < 3; i++) {
         store.failOnce('create', 503);
@@ -834,6 +903,32 @@ void main() {
       expect(result.code, 1);
       expect(result.err, contains('run the same command again'));
       expect(store.pending, isNotNull);
+    });
+
+    test('is recognized when the command is run again', () async {
+      // Microsoft has not read the package yet, so it names no version.
+      store.afterCommit = [];
+      await upload(pollFor: Duration.zero);
+      store.writes.clear();
+      store.afterCommit = ['CommitStarted', 'PreProcessing'];
+
+      expect((await upload()).code, 0);
+      expect((await upload()).out, contains('Microsoft already has'));
+      expect(store.writes, isEmpty);
+
+      final next = await upload(
+        bytes: _msix(version: '2.0.2197.0'),
+        args: ['--build-number', '2197'],
+      );
+      expect(next.code, storeBusyExit);
+    });
+
+    test('is not asked about at once', () async {
+      const wait = Duration(milliseconds: 100);
+
+      await upload(pollEvery: wait);
+
+      expect(store.firstAsked, greaterThanOrEqualTo(wait));
     });
 
     test('that cannot be asked about says that it was sent', () async {

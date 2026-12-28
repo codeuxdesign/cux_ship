@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-//   cux_ship microsoft upload --manifest dist/app.msix.json
+//   cux_ship microsoft upload --manifest dist/app.msix.manifest.json
 //
 // Hands one package to the testers of a package flight. Only ever a flight:
 // what everyone gets is `microsoft submit`, which is not built.
@@ -157,6 +157,20 @@ class _Package {
   final bool bundle;
 
   String get name => p.basename(file.path);
+
+  /// What it is called in the submission.
+  ///
+  /// With the version in it, because Microsoft may only fill in the version of a
+  /// package some time after the commit. Until then the name is all that tells
+  /// a repeated run that the submission it finds is its own.
+  String get storeName =>
+      [
+        identity.name,
+        '$version',
+        ...identity.architectures.toList()..sort(),
+      ].join('_') +
+      p.extension(file.path).toLowerCase();
+
   PackageVersion get version => identity.version;
 
   bool replaces(StorePackage other) =>
@@ -165,7 +179,18 @@ class _Package {
   /// Whether [submission] carries this very build.
   bool isIn(StoreSubmission? submission) =>
       submission != null &&
-      submission.packages.any((o) => replaces(o) && o.version == '$version');
+      submission.packages.any((o) {
+        final theirs = o.version;
+        if (theirs == null) {
+          return o.fileName == storeName;
+        }
+        try {
+          return replaces(o) &&
+              PackageVersion.parse(theirs).asSubmitted == version;
+        } on FormatException {
+          return false;
+        }
+      });
 }
 
 /// Uploads one package to a flight, and returns the exit code.
@@ -328,7 +353,7 @@ Future<int> runMicrosoftUpload(
       return 0;
     }
     confirm(summary);
-    return await upload.send(replacing: pending?.id, record: record);
+    return await upload.send(replacing: pending, record: record);
   } on MicrosoftStoreException catch (e) {
     return fail(e.message);
   }
@@ -380,15 +405,18 @@ class _Upload {
 
   /// Everything from the first write on.
   Future<int> send({
-    required String? replacing,
+    required StoreSubmission? replacing,
     required void Function() record,
   }) async {
     final temporary = Directory.systemTemp.createTempSync('cux_ship_msix');
     try {
       final archive = await _archive(temporary);
+      if (replacing != null) {
+        await _checkUnchanged(replacing);
+      }
       record();
       if (replacing != null) {
-        await store.deleteSubmission(appId, replacing, flightId: flightId);
+        await store.deleteSubmission(appId, replacing.id, flightId: flightId);
         out.writeln('==> deleted the pending submission');
       }
       final draft = await _create();
@@ -420,12 +448,27 @@ class _Upload {
     }
   }
 
-  /// The package in a zip of its own, which is how the Store takes it. Stored
-  /// rather than compressed, since a package is a compressed zip already.
+  /// Throws unless [seen] is still what was found and confirmed. Answering the
+  /// question can take a person a while, and somebody may have committed the
+  /// draft in Partner Center by then.
+  Future<void> _checkUnchanged(StoreSubmission seen) async {
+    final now = StoreSubmission.fromJson(
+      await store.submission(appId, seen.id, flightId: flightId),
+    );
+    if (now.state != seen.state || now.isEmpty != seen.isEmpty) {
+      throw MicrosoftStoreException(
+        'the pending submission changed in the meantime, and is now '
+        '${now.state.says}. Nothing was deleted or sent.',
+      );
+    }
+  }
+
+  /// The package in a zip of its own, which is how the Store takes it. Not
+  /// compressed, since a package is a compressed zip already.
   Future<File> _archive(Directory directory) async {
     final path = p.join(directory.path, 'upload.zip');
     final zip = ZipFileEncoder()..create(path);
-    await zip.addFile(package.file, package.name, ZipFileEncoder.store);
+    await zip.addFile(package.file, package.storeName, ZipFileEncoder.store);
     await zip.close();
     return File(path);
   }
@@ -482,7 +525,7 @@ class _Upload {
           },
         ],
         {
-          'fileName': package.name,
+          'fileName': package.storeName,
           'fileStatus': 'PendingUpload',
           'minimumDirectXVersion': 'None',
           'minimumSystemRam': 'None',

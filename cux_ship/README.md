@@ -580,7 +580,8 @@ three business days. **It never changes what the public can install.**
 The package has to carry the version `microsoft package-version` prints for its
 build, and the name and publisher the Store knows the app by. It replaces the
 flight's package for the same processor and leaves the others. Every tester gets
-it at once, even when the last submission was rolled out to a part of them.
+it at once, even when the last submission was rolled out to a part of them. One
+run sends one file, so a build for several processors goes in an `.msixbundle`.
 
 A flight takes one submission at a time, so what it is busy with decides:
 
@@ -595,8 +596,9 @@ A flight takes one submission at a time, so what it is busy with decides:
 **Exit 7 is for a job to skip on, and only for ordinary pushes.** The next push
 brings a newer build. A release that skips has not reached anybody.
 
-A run that fails deletes the draft it made. One that is killed cannot, and its
-draft is then in the way of the next. So run it in a CI job that is not
+A run that fails before Microsoft has the package deletes the draft it made. One
+that is killed cannot, and its draft is then in the way of the next, as is a
+submission Microsoft turned down. So run it in a CI job that is not
 canceled by the next push (a `concurrency` group without `cancel-in-progress`),
 and look at `microsoft status` before passing `--replace-pending`: the draft may
 be somebody's work in Partner Center.

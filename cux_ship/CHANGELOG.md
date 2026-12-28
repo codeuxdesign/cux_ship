@@ -30,8 +30,8 @@ package flight, and never changes what the public can install. It ends when
 Microsoft accepts the package; certification follows. It refuses a package whose
 version does not carry its build number, and one of another app. While the flight
 is busy with another build it exits **7**, a new code, exported as
-`storeBusyExit`. It deletes a draft somebody left there only with
-`--replace-pending`. **Not yet tried on a real account.**
+`storeBusyExit`. A draft or a failed submission in the way is deleted only with
+`--replace-pending`, except the empty draft that comes with a new flight. **Not yet tried on a real account.**
 
 **`secrets add microsoft-store`** stores the credential they need, as
 `microsoft.store_api`. `secrets exec` hands over the client secret as a file and
