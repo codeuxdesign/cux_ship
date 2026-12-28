@@ -50,6 +50,7 @@ cux_ship appstore upload            play upload            release finish
                                                            microsoft package-version
                                                            microsoft status
                                                            microsoft build-number
+                                                           microsoft upload
 ```
 
 **Run it from a project root and it works out the rest.** The `applicationId`
@@ -523,7 +524,8 @@ form is offered the older one.
 
 ### The Microsoft Store — what it holds
 
-Reads only. Nothing uploads there yet;
+What there is so far reads, and uploads to testers. Releasing to everyone stays
+in Partner Center;
 [the design](https://github.com/codeuxdesign/cux_ship/blob/main/docs/design/microsoft-store.md)
 says what is planned.
 
@@ -531,7 +533,7 @@ says what is planned.
 # .cux-ship.yaml
 microsoft:
   app-id: 9XXXXXXXXXXX     # the Store ID
-  flight: Testers          # the package flight build-number reads
+  flight: Testers          # the package flight to read and upload to
 ```
 
 ```bash
@@ -562,6 +564,42 @@ The number is the third one of the package's version, so it is only a build
 number for packages versioned by `microsoft package-version`. **For the older
 `2.0.1.0` it prints the patch, `1`**, since nothing in the version tells the two
 apart; for `2.0.0.0` it prints nothing.
+
+### The Microsoft Store — uploading to testers
+
+```bash
+cux_ship secrets exec --only microsoft.store_api -- \
+  cux_ship microsoft upload --manifest dist/app.msix.manifest.json
+```
+
+It hands the package to the configured flight, or another with `--flight`, and
+ends when Microsoft has accepted it. Certification comes after that and can take
+three business days. **It never changes what the public can install.**
+`--dry-run` checks the package, asks the Store what it holds, and sends nothing.
+
+The package has to carry the version `microsoft package-version` prints for its
+build, and the name and publisher the Store knows the app by. It replaces the
+flight's package for the same processor and leaves the others. Every tester gets
+it at once, even when the last submission was rolled out to a part of them.
+
+A flight takes one submission at a time, so what it is busy with decides:
+
+| The flight has | |
+|---|---|
+| this build, published or accepted | exits 0 |
+| this build, still being committed | waits for it |
+| another build, in certification or on its way | exits **7**, and leaves it alone |
+| a draft or a failed submission | exits 1. `--replace-pending` deletes it |
+| the empty draft Partner Center opens with a new flight | replaces it |
+
+**Exit 7 is for a job to skip on, and only for ordinary pushes.** The next push
+brings a newer build. A release that skips has not reached anybody.
+
+A run that fails deletes the draft it made. One that is killed cannot, and its
+draft is then in the way of the next. So run it in a CI job that is not
+canceled by the next push (a `concurrency` group without `cancel-in-progress`),
+and look at `microsoft status` before passing `--replace-pending`: the draft may
+be somebody's work in Partner Center.
 
 ### Recording which commit an upload came from
 
@@ -830,6 +868,7 @@ means two things:
 | **4** | previews still ingesting | `appstore wait-previews` reached its deadline |
 | **5** | no such version | Apple holds no version by the name that was asked for |
 | **6** | not on the storefront | the public App Store holds no such app — `storefront released` |
+| **7** | the Store is busy | the Microsoft flight still has another build in certification — `microsoft upload` |
 | **64** | the parser refused | an unknown option, a missing value, an unknown command |
 | **255** | a crash | an exception nothing named — the stack trace is the report |
 
@@ -863,8 +902,8 @@ nothing in this table applies. They are a shell, and a shell that rewrote its
 child's status would be lying about the thing it was asked to run.
 
 That is the one place "the same number never means two things" does not hold,
-and it holds *by command*: within `appstore`, `play`, `screenshots` and
-`release`, the table is exact. Anything wrapping `exec` must read the status as
+and it holds *by command*: within `appstore`, `play`, `microsoft`,
+`screenshots` and `release`, the table is exact. Anything wrapping `exec` must read the status as
 the child's.
 
 **6 is the rule being spent again**, and the pair is worth reading together: 5
@@ -873,7 +912,7 @@ storefront has never heard of this app*. One number over both would report a
 version nobody has created yet and an app that has never shipped as the same
 event, and they have different next actions.
 
-**2, 3, 4, 5 and 6 are not failures**, in the sense that the command did what it
+**2, 3, 4, 5, 6 and 7 are not failures**, in the sense that the command did what it
 could and the answer is the exit status — but *that property is not what any of
 the numbers means*, and a caller must not treat "non-1 and non-0" as a category.
 255 and the `exec` pass-through above are the proof of that: both are non-zero,
@@ -894,8 +933,8 @@ left a caller matching prose to tell the commonest path from the failures.
 
 **The rule for anything added later, so a caller can size its risk:** an
 existing code never changes meaning, and a new condition takes a new number
-rather than joining an old one. So a future waiting command would exit 7, not 4
-— even though "a wait did not finish" describes both. Conflating two conditions
+rather than joining an old one. So another waiting command would take a new
+number, not 4 — even though "a wait did not finish" describes both. Conflating two conditions
 under one number is the thing this vocabulary exists to prevent, and it applies
 to the future as much as to the past.
 

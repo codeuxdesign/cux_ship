@@ -1,7 +1,8 @@
 # The Microsoft Store — flights first, everyone second
 
-Status: **decided**, 28 December 2026. Steps 1 and 2 of §8 are built: the package
-reader and its cross-check, the credential, and the reads. Nothing uploads yet.
+Status: **decided**, 28 December 2026. Steps 1 to 3 of §8 are built: the package
+reader and its cross-check, the credential, the reads, and the upload to a
+flight. No upload has been made to an account yet.
 
 AuthPass is in the Microsoft Store. CI builds its `.msix`, and a person uploads
 it in Partner Center. This proposes `cux_ship microsoft`, so that a build goes
@@ -218,6 +219,16 @@ days**, so a team that pushes often will meet its own previous build.
 | this same build, in `CommitStarted` | go on polling it |
 | another build, in certification or publishing | refuse, exit **7** |
 | a draft nobody committed, or a failed one, **whatever build it names** | refuse and describe it, exit 1; `--replace-pending` deletes it |
+| a draft that lists no package at all | delete it and create one |
+| a state this tool does not know | refuse and describe it, exit 1, whatever the flags |
+
+**The empty draft is the one Partner Center opens with every new flight.** The
+API cannot upload to a submission made there, and Microsoft's CLI tells its user
+to delete it. There is no package in it to lose, and refusing would stop the
+first upload to every flight.
+
+What is *published* is asked first: this same build exits 0, and a higher one
+for the same processor is a refusal, since no tester would be offered the lower.
 
 **The state is asked before the build.** A run killed between adding its package
 and committing leaves a draft that names this very build. Matching on the build
@@ -388,9 +399,9 @@ Each is one pull request, and each is useful if the next never happens.
    and `check`; then the client with token, retries and redaction, `status` and
    `build-number`. One step, because a credential nothing reads cannot be tried.
    **Built**, and `status` run against the account.
-3. **`microsoft upload`**: flights, §4's table, the tag, and exit code 7. The
-   README's exit-code section uses 7 as its example of a number still free, and
-   changes with it.
+3. **`microsoft upload`**: flights, §4's table, the tag, and exit code 7.
+   **Built**, and not yet run against the account. The name check of §6 widens
+   to `submit` with step 4.
 4. **`microsoft submit`**, with *What's new* and the price guard.
 5. **Rollouts**: `submit --rollout` together with `microsoft rollout`. Not
    earlier, because a rollout nobody can finalize blocks the next release.
@@ -412,9 +423,10 @@ Status: **open**.
   That there is one is answered: a flight created there has nothing published and
   a draft in `PendingCommit`, with no packages and `NoValidPackages` as its
   error. Microsoft's CLI cannot upload to a submission started in Partner Center,
-  so the first upload may have to delete it, and §4 as written would refuse the
-  first upload to every new flight. Proposed for step 3: a draft with no packages
-  is replaced without `--replace-pending`.
+  so §4 deletes it and creates another. Whether the API allows both on a flight
+  that never published anything is what the first upload shows.
+- **What does the API call the architecture of a bundle?** Undocumented, so a
+  bundle always replaces a bundle.
 - **Is the Developer role enough to create and commit a submission?** It is
   enough to read.
 - **Can a submission in certification be deleted by the API?** Decision 3 does

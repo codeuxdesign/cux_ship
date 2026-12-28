@@ -51,11 +51,39 @@ enum SubmissionState {
 
 /// One package in a submission.
 class StorePackage {
-  const StorePackage({required this.version, required this.architecture});
+  const StorePackage({
+    required this.version,
+    required this.architecture,
+    this.fileName,
+  });
+
+  factory StorePackage.fromJson(Map<String, dynamic> json) => StorePackage(
+    version: _text(json['version']),
+    architecture: _text(json['architecture']),
+    fileName: _text(json['fileName']),
+  );
 
   /// As Microsoft reports it. Null for a package it has not read yet.
   final String? version;
   final String? architecture;
+  final String? fileName;
+
+  /// Whether this is for one of the same devices as a package for
+  /// [architectures], so that the newer of the two takes its place.
+  ///
+  /// [bundle] says the other is an `.msixbundle`. Microsoft does not document
+  /// what it calls the architecture of a bundle, so one always replaces
+  /// another. A package Microsoft names no architecture for matches too.
+  bool sharesDevicesWith(Set<String> architectures, {required bool bundle}) {
+    final mine = architecture?.toLowerCase().split(RegExp('[^a-z0-9]+'));
+    if (mine == null || architectures.contains('neutral')) {
+      return true;
+    }
+    if (bundle && (fileName?.toLowerCase().endsWith('bundle') ?? false)) {
+      return true;
+    }
+    return mine.any(architectures.contains);
+  }
 
   @override
   String toString() =>
@@ -68,6 +96,7 @@ class StoreSubmission {
     required this.id,
     required this.rawState,
     required this.packages,
+    required this.isEmpty,
     required this.rolloutPercentage,
     required this.problems,
     required this.reports,
@@ -91,13 +120,13 @@ class StoreSubmission {
         )) ...[
           // On its way out: it is listed until the submission is published.
           if (package['fileStatus'] != 'PendingDelete') ...[
-            StorePackage(
-              version: _text(package['version']),
-              architecture: _text(package['architecture']),
-            ),
+            StorePackage.fromJson(package),
           ],
         ],
       ],
+      isEmpty: list(
+        json['flightPackages'] ?? json['applicationPackages'],
+      ).isEmpty,
       rolloutPercentage: percentage is num ? percentage : null,
       // A set, because Microsoft repeats itself.
       problems: {
@@ -129,6 +158,9 @@ class StoreSubmission {
   final String? rawState;
   final List<StorePackage> packages;
 
+  /// Whether it lists no package at all, not even one marked for deletion.
+  final bool isEmpty;
+
   /// Set while the packages go to a part of the audience only.
   final num? rolloutPercentage;
   final List<String> problems;
@@ -140,9 +172,12 @@ class StoreSubmission {
   ///
   /// Highest because that is what a device is given, and because a draft starts
   /// as a copy: packages for a processor nobody builds for any more stay in it.
-  PackageVersion? get newest {
+  PackageVersion? get newest => newestWhere((_) => true);
+
+  /// The highest version among the packages [test] picks.
+  PackageVersion? newestWhere(bool Function(StorePackage) test) {
     PackageVersion? newest;
-    for (final package in packages) {
+    for (final package in packages.where(test)) {
       final text = package.version;
       if (text == null) {
         continue;
@@ -164,12 +199,14 @@ class StoreSubmission {
 /// Who a submission is for: everyone, or the testers of one flight.
 class StoreAudience {
   const StoreAudience({
+    required this.flightId,
     required this.flightName,
     required this.published,
     required this.pending,
   });
 
-  /// Null for the public.
+  /// Null for the public, like [flightName].
+  final String? flightId;
   final String? flightName;
 
   /// What they can install now.
@@ -290,6 +327,7 @@ Future<StoreAudience> _public(
   String appId,
   Map<String, dynamic> app,
 ) async => StoreAudience(
+  flightId: null,
   flightName: null,
   published: await _submission(
     client,
@@ -316,6 +354,7 @@ Future<StoreAudience> _flight(
     );
   }
   return StoreAudience(
+    flightId: id,
     flightName: _text(flight['friendlyName']) ?? id,
     published: await _submission(
       client,

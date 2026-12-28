@@ -40,6 +40,7 @@ import 'src/locale_notes.dart';
 import 'src/manifest_cli.dart';
 import 'src/microsoft/cli.dart';
 import 'src/microsoft/store_client.dart';
+import 'src/microsoft/upload.dart';
 import 'src/placed.dart';
 import 'src/play/cli.dart';
 import 'src/project.dart';
@@ -861,6 +862,7 @@ class _MicrosoftCommand extends Command<void> {
     for (final cmd in MicrosoftRead.values) {
       addSubcommand(_MicrosoftReadCommand(cmd));
     }
+    addSubcommand(_MicrosoftUploadCommand());
   }
 
   @override
@@ -868,8 +870,8 @@ class _MicrosoftCommand extends Command<void> {
 
   @override
   String get description =>
-      'Microsoft Store: the version a package carries, and what the Store '
-      'holds. Uploads nothing yet.';
+      'Microsoft Store: the version a package carries, what the Store holds, '
+      'and uploads to testers.';
 }
 
 class _MicrosoftReadCommand extends Command<void> {
@@ -905,6 +907,57 @@ class _MicrosoftReadCommand extends Command<void> {
         flight: config?.flight,
         client: () => opened = SubmissionApiClient(
           MicrosoftStoreCredentials.fromEnvironment(Platform.environment),
+        ),
+        out: stdout,
+        err: stderr,
+      );
+    } finally {
+      opened?.close();
+    }
+  }
+}
+
+class _MicrosoftUploadCommand extends Command<void> {
+  @override
+  final ArgParser argParser = buildMicrosoftUploadParser();
+
+  @override
+  String get name => 'upload';
+
+  @override
+  String get description =>
+      'Upload an .msix or .msixbundle to the testers of a package flight. '
+      'Never changes what the public can install. Exits 7 while the flight is '
+      'busy with another build.';
+
+  @override
+  Future<void> run() async {
+    final project = _project(this);
+    final config = ProjectConfig.read(project.root);
+    final manifest = _manifest(this);
+    SubmissionApiClient? opened;
+    try {
+      exitCode = await runMicrosoftUpload(
+        argResults!,
+        defaults: MicrosoftUploadDefaults(
+          appId: config.microsoft?.appId,
+          flight: config.microsoft?.flight,
+          artifact: manifest?.artifactPath,
+          versionName: manifest?.versionName ?? project.versionName,
+          buildNumber: manifest?.buildNumber,
+        ),
+        client: () => opened = SubmissionApiClient(
+          MicrosoftStoreCredentials.fromEnvironment(Platform.environment),
+        ),
+        confirm: (summary) =>
+            confirmOrExit(summary, assumeYes: _assumeYes(this)),
+        record: () => _recordUploadIfAsked(
+          this,
+          project: project,
+          config: config,
+          store: 'microsoft',
+          versionName: () => project.versionName,
+          manifest: manifest,
         ),
         out: stdout,
         err: stderr,
