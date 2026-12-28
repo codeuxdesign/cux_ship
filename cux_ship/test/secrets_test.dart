@@ -15,6 +15,8 @@ import 'package:cux_ship/src/project.dart';
 import 'package:cux_ship/src/secrets.dart';
 import 'package:test/test.dart';
 
+import 'cli_snapshot.dart';
+
 late Directory _root;
 
 void write(String relative, String contents) {
@@ -417,6 +419,147 @@ void main() {
     });
   });
 
+  group('the Microsoft Store key', () {
+    test('travels as a private file, and the ids as they are', () {
+      secrets(
+        'microsoft:\n'
+        '  store_api:\n'
+        '    tenant_id: the-tenant\n'
+        '    client_id: the-client\n'
+        '    client_secret: "s3cret~with.odd-chars"\n',
+      );
+      final loaded = load();
+      addTearDown(loaded.dispose);
+      final environment = loaded.environment;
+
+      expect(environment['MICROSOFT_STORE_TENANT_ID'], 'the-tenant');
+      expect(environment['MICROSOFT_STORE_CLIENT_ID'], 'the-client');
+      expect(
+        environment.values.where((v) => v.contains('s3cret')),
+        isEmpty,
+        reason: 'a process that echoes its environment must not print it',
+      );
+      final file = File(environment['MICROSOFT_STORE_CLIENT_SECRET_PATH']!);
+      expect(file.readAsStringSync(), 's3cret~with.odd-chars');
+      expect(file.statSync().modeString(), 'rw-------');
+      expect(loaded.loaded, contains('microsoft.store_api'));
+    });
+
+    test('is not placed for a caller that does not publish there', () {
+      secrets(
+        'microsoft:\n'
+        '  store_api: { tenant_id: t, client_id: c, client_secret: s }\n',
+      );
+      final held = load(withhold: {'microsoft.store_api'});
+      addTearDown(held.dispose);
+
+      expect(
+        held.environment.keys.where((k) => k.startsWith('MICROSOFT_')),
+        isEmpty,
+      );
+      // The variables are also stripped at the end, so this is what shows that
+      // the secret was never written out, and that somebody is told.
+      expect(held.loaded, isEmpty);
+      expect(held.unresolved.single, contains('microsoft.store_api'));
+    });
+
+    test('is refused when a part of it is missing', () {
+      secrets('microsoft:\n  store_api: { tenant_id: t, client_id: c }\n');
+
+      expect(load, throwsSaying(contains('client_secret')));
+    });
+
+    group('added', () {
+      /// A `sops set` that writes what it is handed, so the read-back is real.
+      void writableSops() => executable('.bin/sops', r'''
+#!/bin/sh
+case "$1" in
+  set)
+    [ "$3" = '["microsoft"]["store_api"]' ] && [ "$4" = --value-stdin ] || exit 9
+    printf '{"microsoft":{"store_api":%s}}' "$(cat)" > "$2"
+    ;;
+  *) cat "$2" ;;
+esac
+''');
+
+      Future<AddResult> add({
+        String? tenant = 't',
+        String? secret = 's3cret',
+      }) => addCredential(
+        repoRoot: _root.path,
+        secretsFile: _secretsFile,
+        kindName: 'microsoft-store',
+        instance: '',
+        tenantId: tenant,
+        clientId: 'c',
+        password: secret,
+      );
+
+      setUp(() {
+        writableSops();
+        secrets('{}');
+      });
+
+      test('in one write, and says that it expires', () async {
+        final result = await add();
+
+        expect(result.path, 'microsoft.store_api');
+        expect(result.notes.join(), contains('expires'));
+        final loaded = load();
+        addTearDown(loaded.dispose);
+        expect(loaded.environment['MICROSOFT_STORE_CLIENT_ID'], 'c');
+
+        await expectLater(add(), throwsSaying(contains('--replace')));
+      });
+
+      test('not without all three parts', () async {
+        await expectLater(
+          add(tenant: null),
+          throwsSaying(contains('--tenant-id and --client-id')),
+        );
+        await expectLater(
+          add(secret: ''),
+          throwsSaying(contains('no client secret')),
+        );
+        expect(_secretsFile.readAsStringSync(), '{}');
+      });
+
+      test('and checked without claiming that it works', () async {
+        await add();
+        final row = checkCredentials(
+          repoRoot: _root.path,
+          secretsFile: _secretsFile,
+        ).single;
+
+        expect(row.path, 'microsoft.store_api');
+        expect(row.state, CheckState.opaque);
+        expect(row.detail, contains('never authenticated'));
+      });
+
+      test('never from the command line, and the slip is not repeated', () {
+        final result = Process.runSync(Platform.resolvedExecutable, [
+          '--enable-asserts',
+          cliSnapshot,
+          ...['secrets', 'add', 'microsoft-store', 's3cret'],
+        ], workingDirectory: _root.path);
+
+        expect(result.exitCode, isNot(0));
+        final said = '${result.stdout}${result.stderr}';
+        expect(said, contains('takes nothing after it'));
+        expect(said, isNot(contains('s3cret')));
+      });
+    });
+
+    test('its secret is never a field sops leaves readable', () {
+      expect(
+        () => assertSchemaKeepsSecretsEncrypted(
+          cleartextFields: {'client_secret'},
+        ),
+        throwsStateError,
+      );
+    });
+  });
+
   group('withholding a family the caller does not consume', () {
     // The Play service account is the only credential passed by *value* rather
     // than as a path to a temp file that is gone by the time anyone reads the
@@ -531,6 +674,7 @@ tokens:
         'android.keystores',
         'android.play_service_account',
         'apple.api_keys',
+        'microsoft.store_api',
       });
     });
   });
@@ -594,6 +738,11 @@ tokens:
       '      key_alias: a\n'
       '  play_service_account:\n'
       '    json_base64: ${b64('{}')}\n'
+      'microsoft:\n'
+      '  store_api:\n'
+      '    tenant_id: t\n'
+      '    client_id: c\n'
+      '    client_secret: s\n'
       'apple:\n'
       '  api_keys:\n'
       '    upload:\n'

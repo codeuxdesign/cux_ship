@@ -1,7 +1,7 @@
 # The Microsoft Store — flights first, everyone second
 
-Status: **decided**, 28 December 2026. Step 1 of §8 is built: the package
-reader, the cross-check and `microsoft package-version`. The rest is not.
+Status: **decided**, 28 December 2026. Steps 1 and 2 of §8 are built: the package
+reader and its cross-check, the credential, and the reads. Nothing uploads yet.
 
 AuthPass is in the Microsoft Store. CI builds its `.msix`, and a person uploads
 it in Partner Center. This proposes `cux_ship microsoft`, so that a build goes
@@ -38,7 +38,8 @@ cux_ship microsoft rollout --to 0.5 | --finalize | --halt               # later
   defaulting to the configured one, and there is no default beyond that.
 - **`status`** prints what is live, what is in certification and what was
   rejected, with Microsoft's reasons and the link to the certification report.
-- **`build-number`** is the counterpart of `play version-code`.
+- **`build-number`** is the counterpart of `play version-code`. It reads the
+  configured flight, or everyone with `--public`.
 - **`submit`** sends a package to everyone. `--rollout 0.1` starts at 10% of
   existing users, with the same flag and the same fraction as Play's.
 
@@ -270,8 +271,8 @@ key is: a build that echoes its environment has already leaked a key once.
 
 - **No seller id.** `msstore` asks for one; the submission API does not use it.
 - The guard that keeps secrets out of cleartext fields recognizes `base64`,
-  `password` and `value`. It has to learn `client_secret`, or it guards nothing
-  here.
+  `password` and `value`. It had to learn `client_secret`, or it would guard
+  nothing here.
 - `secrets check` can only report this credential as `opaque`, since testing it
   needs the network. `microsoft status` is the real test.
 
@@ -385,7 +386,8 @@ Each is one pull request, and each is useful if the next never happens.
 2. **The credential and the reads**: the schema entry, `--only`, `secrets add`
    and `check`; then the client with token, retries and redaction, `status` and
    `build-number`. One step, because a credential nothing reads cannot be tried.
-   The first contact with the account happens here.
+   **Built**, against a local server that behaves as documented. The first
+   contact with the account is still to come, and needs §5's key.
 3. **`microsoft upload`**: flights, §4's table, the tag, and exit code 7. The
    README's exit-code section uses 7 as its example of a number still free, and
    changes with it.

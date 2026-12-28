@@ -156,7 +156,10 @@ class _AddKind {
   /// A certificate and a keystore carry one that must open them; a token *is*
   /// one. Everything else is fully described by its file.
   bool get needsSecretInput =>
-      noun == 'certificate' || noun == 'keystore' || noun == 'token';
+      noun == 'certificate' ||
+      noun == 'keystore' ||
+      noun == 'token' ||
+      noun == 'microsoft-store';
 
   List<String> pathFor(String instance) => [
     ...section,
@@ -196,6 +199,14 @@ const addKinds = <String, _AddKind>{
     family: 'play_service_account',
     accepts: {ArtifactKind.json},
     singleton: true,
+  ),
+  'microsoft-store': _AddKind(
+    noun: 'microsoft-store',
+    section: ['microsoft'],
+    family: 'store_api',
+    accepts: {},
+    singleton: true,
+    takesFile: false,
   ),
   'token': _AddKind(
     noun: 'token',
@@ -312,6 +323,8 @@ Future<AddResult> addCredential({
   String? filePath,
   String? env,
   String? issuerId,
+  String? tenantId,
+  String? clientId,
   String? password,
   bool replace = false,
   List<String> Function(String filePath)? describeProfile,
@@ -437,6 +450,30 @@ Future<AddResult> addCredential({
       }
       fields['env'] = env!;
       fields['value'] = value;
+    case 'microsoft-store':
+      final secret = password;
+      if (tenantId == null ||
+          tenantId.isEmpty ||
+          clientId == null ||
+          clientId.isEmpty) {
+        throw ProjectException(
+          'microsoft-store needs --tenant-id and --client-id, both from User '
+          'management → Microsoft Entra applications in Partner Center',
+        );
+      }
+      if (secret == null || secret.isEmpty) {
+        throw ProjectException(
+          'no client secret — pipe it on stdin, or pass --value-file',
+        );
+      }
+      fields['tenant_id'] = tenantId;
+      fields['client_id'] = clientId;
+      fields['client_secret'] = secret;
+      // Nobody is told again: the key simply stops working one day.
+      notes.add(
+        'this key expires; the date is beside it in Partner Center, and '
+        'nothing here can read it',
+      );
     case 'ssh-key':
       fields['env'] = env!;
   }

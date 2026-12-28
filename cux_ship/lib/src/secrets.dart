@@ -29,6 +29,7 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import 'deps.dart' show exeName;
+import 'microsoft/store_client.dart' show MicrosoftStoreCredentials;
 import 'placed.dart';
 import 'project.dart';
 import 'signals.dart';
@@ -140,6 +141,16 @@ const _schema = _Section({
     ),
     'profiles': _Family('a provisioning profile', fields: [_Field('base64')]),
   }),
+  'microsoft': _Section({
+    'store_api': _Singleton(
+      'the Microsoft Store application',
+      fields: [
+        _Field('tenant_id'),
+        _Field('client_id'),
+        _Field('client_secret'),
+      ],
+    ),
+  }),
   // The escape hatch, and deliberately a narrow one. A project has credentials
   // this tool will never understand — an artifact host, a mirror — and the
   // alternative to holding them here is the project keeping a second secret
@@ -193,9 +204,11 @@ const _cleartextFields = {'path', 'env', 'kind'};
 ///
 /// Public because a check nothing calls is decoration — the suite calls it, so
 /// the schema cannot be extended into a disclosure without a red test.
-void assertSchemaKeepsSecretsEncrypted() => _assertNoSecretIsCleartext();
-
-void _assertNoSecretIsCleartext() {
+/// [cleartextFields] is for the suite too: it shows that a name counts as a
+/// secret by claiming that sops leaves it readable.
+void assertSchemaKeepsSecretsEncrypted({
+  Set<String> cleartextFields = _cleartextFields,
+}) {
   void check(_Node node, String at) {
     switch (node) {
       case _Section(:final children):
@@ -207,8 +220,9 @@ void _assertNoSecretIsCleartext() {
           final carriesSecret =
               field.name.endsWith('base64') ||
               field.name.contains('password') ||
+              field.name.contains('secret') ||
               field.name == 'value';
-          if (carriesSecret && _cleartextFields.contains(field.name)) {
+          if (carriesSecret && cleartextFields.contains(field.name)) {
             throw StateError(
               '$at.${field.name} carries a secret and is named like a field '
               'that is stored in cleartext',
@@ -788,6 +802,11 @@ const familyVariables = {
     'APPLE_API_ISSUER_ID',
     'API_PRIVATE_KEYS_DIR',
   },
+  'microsoft.store_api': {
+    MicrosoftStoreCredentials.tenantIdVar,
+    MicrosoftStoreCredentials.clientIdVar,
+    MicrosoftStoreCredentials.clientSecretPathVar,
+  },
 };
 
 /// Credential families a caller may declare it does not consume.
@@ -1145,6 +1164,32 @@ LoadedSecrets _materialize(
         '${account.path}.json_base64',
       );
       environment['GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_PATH'] = file.path;
+      loaded.add(account.path);
+    }
+  }
+
+  // --- Microsoft -------------------------------------------------------------
+
+  if (!held(
+    'microsoft.store_api',
+    'this command does not publish to the Microsoft Store',
+  )) {
+    for (final account in credentials.where(
+      (c) => c.path == 'microsoft.store_api',
+    )) {
+      // The two ids say which application this is and open nothing. The secret
+      // travels as a file, by the rule stated above.
+      final file = _writeBase64(
+        work,
+        'microsoft_store_client_secret',
+        base64.encode(utf8.encode(account.fields['client_secret']!)),
+        '${account.path}.client_secret',
+      );
+      environment[MicrosoftStoreCredentials.tenantIdVar] =
+          account.fields['tenant_id']!;
+      environment[MicrosoftStoreCredentials.clientIdVar] =
+          account.fields['client_id']!;
+      environment[MicrosoftStoreCredentials.clientSecretPathVar] = file.path;
       loaded.add(account.path);
     }
   }

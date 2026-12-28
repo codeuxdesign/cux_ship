@@ -33,7 +33,10 @@ const cuxShipConfigFile = '.cux-ship.yaml';
 
 /// Keys this version understands. Anything else stops the command and is
 /// reported against this list.
-const _knownKeys = {'app-dir', 'apple', 'appstore', 'play', 'tag'};
+const _knownKeys = {'app-dir', 'apple', 'appstore', 'microsoft', 'play', 'tag'};
+
+/// Keys understood inside `microsoft:`.
+const _knownMicrosoftKeys = {'app-id', 'flight'};
 
 /// Keys understood inside `apple:`.
 const _knownAppleKeys = {'signing'};
@@ -203,12 +206,26 @@ class TagKindConfig {
   }
 }
 
+/// Which app in the Microsoft Store this is, and who tests it.
+///
+/// Declared because nothing in a Flutter project says either.
+class MicrosoftConfig {
+  const MicrosoftConfig({this.appId, this.flight});
+
+  /// The Store ID, e.g. `9NBLGGH4R315`.
+  final String? appId;
+
+  /// The package flight a command means when it is not told another.
+  final String? flight;
+}
+
 class ProjectConfig {
   const ProjectConfig({
     this.appDir,
     this.signing = AppleSigning.automatic,
     this.appstore,
     this.play,
+    this.microsoft,
     this.uploadTag = const TagKindConfig(
       enabled: false,
       format: defaultUploadTagFormat,
@@ -262,6 +279,7 @@ class ProjectConfig {
       signing: _apple(document),
       appstore: _store(document, 'appstore'),
       play: _store(document, 'play'),
+      microsoft: _microsoft(document),
       uploadTag: _uploadTag(document),
       releaseTag: _releaseTag(document),
     );
@@ -411,6 +429,9 @@ class ProjectConfig {
   /// The `play:` block. Same distinction as [appstore].
   final StoreConfig? play;
 
+  /// The `microsoft:` block, or null when there is none.
+  final MicrosoftConfig? microsoft;
+
   /// The `tag.upload:` block, defaulted rather than nullable — "absent" and
   /// "declared but off" are the same instruction here, unlike the store blocks
   /// above, where absence says the project does not publish there at all.
@@ -450,6 +471,25 @@ class ProjectConfig {
       ),
     };
     return signing;
+  }
+
+  /// Reads the `microsoft:` block, or null when there is none.
+  static MicrosoftConfig? _microsoft(YamlMap document) {
+    final block = document['microsoft'];
+    if (block == null) {
+      return null;
+    }
+    if (block is! YamlMap) {
+      throw ProjectException(
+        '$cuxShipConfigFile: microsoft must be a mapping, and is a '
+        '${block.runtimeType}',
+      );
+    }
+    _checkKeys(block, _knownMicrosoftKeys, 'microsoft');
+    return MicrosoftConfig(
+      appId: _string(block, 'app-id'),
+      flight: _string(block, 'flight'),
+    );
   }
 
   /// Reads an `appstore:` or `play:` block.

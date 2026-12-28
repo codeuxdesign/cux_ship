@@ -39,6 +39,7 @@ import 'src/listing_requirements.dart';
 import 'src/locale_notes.dart';
 import 'src/manifest_cli.dart';
 import 'src/microsoft/cli.dart';
+import 'src/microsoft/store_client.dart';
 import 'src/placed.dart';
 import 'src/play/cli.dart';
 import 'src/project.dart';
@@ -857,13 +858,61 @@ class _ManifestWriteCommand extends Command<void> {
 class _MicrosoftCommand extends Command<void> {
   _MicrosoftCommand() {
     addSubcommand(_PackageVersionCommand());
+    for (final cmd in MicrosoftRead.values) {
+      addSubcommand(_MicrosoftReadCommand(cmd));
+    }
   }
 
   @override
   String get name => 'microsoft';
 
   @override
-  String get description => 'Microsoft Store: the version a package carries.';
+  String get description =>
+      'Microsoft Store: the version a package carries, and what the Store '
+      'holds. Uploads nothing yet.';
+}
+
+class _MicrosoftReadCommand extends Command<void> {
+  _MicrosoftReadCommand(this.cmd) : argParser = buildMicrosoftReadParser(cmd);
+
+  final MicrosoftRead cmd;
+
+  @override
+  final ArgParser argParser;
+
+  @override
+  String get name => cmd.name;
+
+  @override
+  String get description => switch (cmd) {
+    MicrosoftRead.status =>
+      'Print what the public and each package flight can install, what is on '
+          'its way to them, and why Microsoft turned something down.',
+    MicrosoftRead.buildNumber =>
+      'Print the newest build number of one audience and nothing else, for '
+          'scripts. Prints nothing when it has no build.',
+  };
+
+  @override
+  Future<void> run() async {
+    final config = ProjectConfig.read(_project(this).root).microsoft;
+    SubmissionApiClient? opened;
+    try {
+      exitCode = await runMicrosoftRead(
+        cmd,
+        argResults!,
+        appId: config?.appId,
+        flight: config?.flight,
+        client: () => opened = SubmissionApiClient(
+          MicrosoftStoreCredentials.fromEnvironment(Platform.environment),
+        ),
+        out: stdout,
+        err: stderr,
+      );
+    } finally {
+      opened?.close();
+    }
+  }
 }
 
 class _PackageVersionCommand extends Command<void> {
@@ -1040,6 +1089,14 @@ class _SecretsAddCommand extends Command<void> {
         help: 'For an api-key: the issuer, when the key is a team one.',
       )
       ..addOption(
+        'tenant-id',
+        help: 'For microsoft-store: the Entra ID tenant the application is in.',
+      )
+      ..addOption(
+        'client-id',
+        help: 'For microsoft-store: the id of the application.',
+      )
+      ..addOption(
         'password-file',
         help:
             'File holding the password that opens a .p12 or keystore. Read '
@@ -1048,7 +1105,9 @@ class _SecretsAddCommand extends Command<void> {
       )
       ..addOption(
         'value-file',
-        help: 'For a token: the file holding its value. Otherwise read stdin.',
+        help:
+            'For a token or microsoft-store: the file holding its value. '
+            'Otherwise read stdin.',
       )
       ..addFlag(
         'replace',
@@ -1098,8 +1157,8 @@ class _SecretsAddCommand extends Command<void> {
       'Put a credential into the secrets file: '
       '${addKindNames.join(', ')}.\n'
       'Usage: secrets add <kind> <name> <file>, where each applies — a token '
-      'takes no file (its value comes from stdin or --value-file), and '
-      'play-account takes no name.';
+      'takes no file (its value comes from stdin or --value-file), '
+      'play-account takes no name, and microsoft-store takes neither.';
 
   @override
   Future<void> run() async {
@@ -1113,6 +1172,15 @@ class _SecretsAddCommand extends Command<void> {
     if (kind == null) {
       throw UsageException(
         'no such kind: $kindName — there is ${addKindNames.join(', ')}',
+        usage,
+      );
+    }
+
+    // Not repeated back: what somebody types here is likely the secret itself.
+    if (kind.singleton && !kind.takesFile && rest.length > 1) {
+      throw UsageException(
+        '$kindName takes nothing after it — its value comes from stdin or '
+        '--value-file. If that was the secret, it is in your shell history now',
         usage,
       );
     }
@@ -1203,6 +1271,8 @@ class _SecretsAddCommand extends Command<void> {
         filePath: artifact,
         env: argResults!.option('env'),
         issuerId: argResults!.option('issuer-id'),
+        tenantId: argResults!.option('tenant-id'),
+        clientId: argResults!.option('client-id'),
         password: secret,
         replace: argResults!.flag('replace'),
         describeProfile: describeProfileForAdd,
