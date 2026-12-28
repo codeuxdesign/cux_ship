@@ -34,6 +34,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import 'baked_facts.dart';
+import 'microsoft/package_version.dart';
 import 'release.dart' show ReleaseException;
 
 /// The schema this understands. A manifest declaring anything else is refused
@@ -480,6 +481,15 @@ String describeCrossCheck({
     return 'cross-check: no reader for ${format ?? 'this format'} — '
         'build number and version name taken on trust';
   }
+  final packageVersion = baked.packageVersion;
+  if (packageVersion != null) {
+    return _describePackageVersion(
+      versionName: versionName,
+      buildNumber: buildNumber,
+      found: packageVersion,
+      source: baked.source,
+    );
+  }
 
   final mismatches = <String>[
     if (baked.buildNumber != null && baked.buildNumber != buildNumber)
@@ -537,4 +547,51 @@ String describeCrossCheck({
     return agreement;
   }
   return '$agreement, ${trusted.join(' and ')} taken on trust';
+}
+
+/// [describeCrossCheck] for a Windows package, whose one version has to be
+/// compared with a pair.
+///
+/// Two forms are accepted. `major.minor.<build>.0` is the one this tool makes,
+/// and proves the build number. `major.minor.patch.0` is what a Flutter packager
+/// makes by default; it is every build of that version alike, so it is accepted
+/// **saying that the build number is not in it** rather than refused: a build
+/// that has always written this manifest must not stop because a reader was
+/// added. Anything else was packaged from other values.
+String _describePackageVersion({
+  required String versionName,
+  required String buildNumber,
+  required PackageVersion found,
+  required String source,
+}) {
+  PackageVersion? expected;
+  String? why;
+  try {
+    expected = PackageVersion.forBuild(
+      versionName: versionName,
+      buildNumber: buildNumber,
+    );
+  } on FormatException catch (e) {
+    why = e.message;
+  }
+
+  // First, because the two forms coincide when the patch equals the build
+  // number, and then this is the one that says more.
+  if (found == expected) {
+    return 'cross-check: build number and major.minor agree with $source '
+        '($found), patch taken on trust';
+  }
+  final plain = RegExp(r'^\d+\.\d+\.\d+').stringMatch(versionName);
+  if (plain != null && '$found' == '$plain.0') {
+    return 'cross-check: version name agrees with $source ($found), which '
+        'carries no build number — build number taken on trust. The version '
+        'from "cux_ship microsoft package-version" carries it';
+  }
+  throw ReleaseException(
+    'the artifact disagrees with the manifest that describes it, so this is '
+    'not the build this manifest was written for:\n'
+    '  package version  ${expected == null ? 'none possible: $why' : 'manifest $versionName ($buildNumber) makes $expected'}, artifact $found\n'
+    '  read from        $source\n'
+    'dist/ is stale, or the build did not use the values it was given.',
+  );
 }

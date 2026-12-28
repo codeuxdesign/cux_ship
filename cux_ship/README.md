@@ -47,6 +47,7 @@ cux_ship appstore upload            play upload            release finish
          appstore signing                                  deps install
                                                            deps check
                                                            manifest write
+                                                           microsoft package-version
 ```
 
 **Run it from a project root and it works out the rest.** The `applicationId`
@@ -496,6 +497,29 @@ package says it is versioned by, and the line names it:
 ```
     cross-check: build number and version name agree with Runner.pkg/PackageInfo (./Runner.app)
 ```
+
+**An `.msix` or `.msixbundle` carries one version of four numbers**, and the
+Microsoft Store reserves the last. `major.minor.patch.0`, which Flutter's
+packagers write by default, is therefore the same for every build of a version.
+This prints one that carries the build number instead, for the build to give to
+the packager:
+
+```bash
+cux_ship microsoft package-version --build-number 2196    # 2.0.1 → 2.0.2196.0
+```
+
+The cross-check knows both forms, and says which it found:
+
+```
+    cross-check: build number and major.minor agree with AppxManifest.xml (2.0.2196.0), patch taken on trust
+    cross-check: version name agrees with AppxManifest.xml (2.0.1.0), which carries no build number — build number taken on trust. The version from "cux_ship microsoft package-version" carries it
+```
+
+Any other version is another build, and is refused. **Changing over is
+one-way**: `2.0.2.0` is lower than `2.0.2196.0`, so nobody who has the newer
+form is offered the older one. Nothing uploads to the Microsoft Store yet;
+[the design](https://github.com/codeuxdesign/cux_ship/blob/main/docs/design/microsoft-store.md)
+says what is planned.
 
 ### Recording which commit an upload came from
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+**`.msix` and `.msixbundle` are cross-checked against their manifest.** Until now
+they were taken on trust. `manifest write` and every reader of a `--manifest`
+now refuse a package whose version is neither this build's nor the plain
+`<version name>.0` a Flutter packager writes by default. The default form is
+still accepted, and the line says that it carries no build number, so an existing
+Windows build goes on working. A bundle whose inner application has another
+version than the bundle is refused.
+
+**`microsoft package-version`** prints the version to give a package:
+`major.minor.<build number>.0`, so 2.0.1 build 2196 is `2.0.2196.0`. The Store
+reserves the fourth number, so without this two builds of one version look the
+same to it. Offline, and it uploads nothing.
+
 ## 4.5.0-dev.9
 
 ### Added
