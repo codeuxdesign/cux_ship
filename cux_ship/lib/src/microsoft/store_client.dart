@@ -133,7 +133,7 @@ class UploadAddress {
   String toString() => 'an upload address';
 }
 
-/// A submission that was just made and is not committed.
+/// A submission that can be filled in, with the address its packages go to.
 class StoreDraft {
   const StoreDraft({
     required this.id,
@@ -143,11 +143,12 @@ class StoreDraft {
 
   final String id;
 
-  /// The submission as Microsoft filled it in: a copy of the last published
-  /// one. Never carries `fileUploadUrl`.
+  /// The submission as Microsoft holds it: a new one is a copy of the last
+  /// published one. Never carries `fileUploadUrl`.
   final Map<String, dynamic> document;
 
-  /// Null when the answer had none, and then nothing can be uploaded to it.
+  /// Null when the answer had none, and then nothing can be uploaded to it. That
+  /// is so for a draft made in Partner Center, which the API may not even delete.
   final UploadAddress? address;
 }
 
@@ -172,6 +173,13 @@ abstract interface class MicrosoftStoreClient {
 
   /// The state of one submission and what is wrong with it, without the rest.
   Future<Map<String, dynamic>> submissionStatus(
+    String appId,
+    String submissionId, {
+    String? flightId,
+  });
+
+  /// One submission with its upload address, for filling it in.
+  Future<StoreDraft> draft(
     String appId,
     String submissionId, {
     String? flightId,
@@ -312,11 +320,22 @@ class SubmissionApiClient implements MicrosoftStoreClient {
   }) => _get('${_submissions(appId, flightId, submissionId)}/status');
 
   @override
-  Future<StoreDraft> createSubmission(String appId, {String? flightId}) async {
-    final document = _object(
-      await _ask('POST', _submissions(appId, flightId), repeatable: false),
-      'the Microsoft Store',
-    );
+  Future<StoreDraft> draft(
+    String appId,
+    String submissionId, {
+    String? flightId,
+  }) async => _draft(await _get(_submissions(appId, flightId, submissionId)));
+
+  @override
+  Future<StoreDraft> createSubmission(String appId, {String? flightId}) async =>
+      _draft(
+        _object(
+          await _ask('POST', _submissions(appId, flightId), repeatable: false),
+          'the Microsoft Store',
+        ),
+      );
+
+  static StoreDraft _draft(Map<String, dynamic> document) {
     final url = document.remove('fileUploadUrl');
     final id = document['id'];
     if (id is! String || id.isEmpty) {

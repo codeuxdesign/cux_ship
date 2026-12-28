@@ -74,7 +74,7 @@ ArgParser buildMicrosoftUploadParser() => ArgParser()
     'replace-pending',
     negatable: false,
     help:
-        'Delete a draft or a failed submission that is in the way. Never one '
+        'Replace a draft or a failed submission that is in the way. Never one '
         'Microsoft is working on. Look at it first with `microsoft status`: '
         'it may be somebody\'s work in Partner Center.',
   )
@@ -266,6 +266,7 @@ Future<int> runMicrosoftUpload(
       store: store,
       appId: appId,
       flightId: audience.flightId!,
+      isNew: audience.published == null,
       package: package,
       out: out,
       err: err,
@@ -316,15 +317,32 @@ Future<int> runMicrosoftUpload(
       if (state == SubmissionState.unknown) {
         return fail('something is in the way:\n${_describe(audience)}');
       }
-      // Partner Center opens a draft with every new flight, and one it made
-      // cannot be uploaded to. Without packages there is no work in it.
+      // Every new flight comes with a draft. Without packages there is no work
+      // in it.
       final untouched = state == SubmissionState.draft && pending.isEmpty;
       if (!untouched && !args.flag('replace-pending')) {
         return fail(
           'a submission is in the way:\n${_describe(audience)}\n'
           '  It is left over from an upload that did not finish, or somebody '
           'is working on it in Partner Center. Pass --replace-pending to '
-          'delete it.',
+          'replace it.',
+        );
+      }
+      // Asked before anything is recorded, and in a dry run too: the API may
+      // neither fill in nor delete a draft that Partner Center made.
+      if ((upload.isNew || state == SubmissionState.draft) &&
+          !await upload.canReplace(pending)) {
+        final advice = upload.isNew
+            ? 'Submit the first package of this flight in Partner Center; this '
+                  'command can send every one after it. Deleting the draft '
+                  'there deletes the flight with it, since it has never '
+                  'published anything.'
+            : 'Delete it there, and run this again.';
+        return fail(
+          'the pending submission of ${audience.name} was made in Partner '
+          'Center, where the Store gives no address to upload to:\n'
+          '${_describe(audience)}\n'
+          '  $advice',
         );
       }
     }
@@ -339,7 +357,8 @@ Future<int> runMicrosoftUpload(
       '  to       ${audience.name} of ${app['primaryName'] ?? 'the app'} '
           '($appId)',
       if (pending != null) ...[
-        '  deletes  the pending submission: '
+        '  ${upload.isNew ? 'fills in the first' : 'deletes  the pending'} '
+            'submission: '
             '${pending.packages.isEmpty ? 'no packages' : pending.packages.join(', ')}'
             ' — ${pending.state.says}',
       ],
@@ -385,6 +404,7 @@ class _Upload {
     required this.store,
     required this.appId,
     required this.flightId,
+    required this.isNew,
     required this.package,
     required this.out,
     required this.err,
@@ -397,11 +417,23 @@ class _Upload {
   final MicrosoftStoreClient store;
   final String appId;
   final String flightId;
+
+  /// Whether the flight has never published anything.
+  ///
+  /// Such a flight exists only as long as its first submission: deleting that
+  /// one deletes the flight, through the API as in Partner Center. So it is
+  /// filled in, and never deleted.
+  final bool isNew;
   final _Package package;
   final StringSink out;
   final StringSink err;
   final Duration pollEvery;
   final Duration pollFor;
+
+  /// Whether the API may touch [pending]. It says so only by the address.
+  Future<bool> canReplace(StoreSubmission pending) async =>
+      (await store.draft(appId, pending.id, flightId: flightId)).address !=
+      null;
 
   /// Everything from the first write on.
   Future<int> send({
@@ -411,26 +443,25 @@ class _Upload {
     final temporary = Directory.systemTemp.createTempSync('cux_ship_msix');
     try {
       final archive = await _archive(temporary);
-      if (replacing != null) {
-        await _checkUnchanged(replacing);
-      }
+      final found = replacing == null ? null : await _checkUnchanged(replacing);
       record();
-      if (replacing != null) {
+      final first = isNew ? found : null;
+      if (replacing != null && first == null) {
         await store.deleteSubmission(appId, replacing.id, flightId: flightId);
         out.writeln('==> deleted the pending submission');
       }
-      final draft = await _create();
+      final draft = first ?? await _create();
       try {
         final address = draft.address;
         if (address == null) {
           throw MicrosoftStoreException(
-            'the Microsoft Store made a draft without an address to upload to',
+            'the Microsoft Store gave a draft without an address to upload to',
           );
         }
         await store.updateSubmission(
           appId,
           draft.id,
-          _filledIn(draft.document),
+          _filledIn(draft.document, emptied: first != null),
           flightId: flightId,
         );
         await _transfer(address, archive);
@@ -451,16 +482,16 @@ class _Upload {
   /// Throws unless [seen] is still what was found and confirmed. Answering the
   /// question can take a person a while, and somebody may have committed the
   /// draft in Partner Center by then.
-  Future<void> _checkUnchanged(StoreSubmission seen) async {
-    final now = StoreSubmission.fromJson(
-      await store.submission(appId, seen.id, flightId: flightId),
-    );
+  Future<StoreDraft> _checkUnchanged(StoreSubmission seen) async {
+    final draft = await store.draft(appId, seen.id, flightId: flightId);
+    final now = StoreSubmission.fromJson(draft.document);
     if (now.state != seen.state || now.isEmpty != seen.isEmpty) {
       throw MicrosoftStoreException(
         'the pending submission changed in the meantime, and is now '
         '${now.state.says}. Nothing was deleted or sent.',
       );
     }
+    return draft;
   }
 
   /// The package in a zip of its own, which is how the Store takes it. Not
@@ -502,8 +533,12 @@ class _Upload {
   /// [draft] with this package in it, instead of the ones it replaces.
   ///
   /// The draft is a copy of what was published last, so everything that decides
-  /// who gets it and when is set here rather than taken over.
-  Map<String, dynamic> _filledIn(Map<String, dynamic> draft) {
+  /// who gets it and when is set here rather than taken over. With [emptied]
+  /// it is a leftover instead, and none of its packages stay.
+  Map<String, dynamic> _filledIn(
+    Map<String, dynamic> draft, {
+    required bool emptied,
+  }) {
     final packages = draft['flightPackages'];
     if (packages is! List || packages.any((o) => o is! Map<String, dynamic>)) {
       throw MicrosoftStoreException(
@@ -517,12 +552,16 @@ class _Upload {
       ...draft,
       'flightPackages': [
         for (final old in packages.cast<Map<String, dynamic>>()) ...[
-          {
-            ...old,
-            if (package.replaces(StorePackage.fromJson(old))) ...{
-              'fileStatus': 'PendingDelete',
+          // One that never arrived is not there to be deleted, and its file
+          // would be missing from the zip. Microsoft's own CLI drops it too.
+          if (old['fileStatus'] != 'PendingUpload') ...[
+            {
+              ...old,
+              if (emptied || package.replaces(StorePackage.fromJson(old))) ...{
+                'fileStatus': 'PendingDelete',
+              },
             },
-          },
+          ],
         ],
         {
           'fileName': package.storeName,
@@ -595,6 +634,13 @@ class _Upload {
     try {
       // A commit whose answer was lost may have arrived since.
       final state = (await _status(id)).state;
+      if (state == SubmissionState.draft && isNew) {
+        err.writeln(
+          '==> kept the draft, since the flight would go with it. The next '
+          'upload may need --replace-pending.',
+        );
+        return;
+      }
       if (state == SubmissionState.draft) {
         await store.deleteSubmission(appId, id, flightId: flightId);
         err.writeln('==> deleted the draft again');
