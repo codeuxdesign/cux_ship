@@ -45,6 +45,10 @@ class _FakeStore {
   _Json? published;
   _Json? pending;
 
+  /// The public submissions.
+  _Json? publicPublished;
+  _Json? publicPending;
+
   /// Whether [pending] comes without an upload address, as one made in Partner
   /// Center does.
   bool withoutAddress = false;
@@ -98,6 +102,36 @@ class _FakeStore {
     'notesForCertification': 'a note',
     'fieldNobodyKnows': 7,
   };
+
+  /// A public submission, as Microsoft answers with one.
+  _Json publicSubmission(
+    String id,
+    String status,
+    List<_Json> packages, {
+    Object? pricing = const {'priceId': 'Tier1012', 'sales': <Object?>[]},
+  }) {
+    final common = submission(id, status, [])
+      ..remove('flightId')
+      ..remove('flightPackages');
+    return {
+      ...common,
+      'applicationPackages': packages,
+      'pricing': pricing,
+      'visibility': 'Public',
+      'listings': {
+        for (final language in ['en-us', 'de-de']) ...{
+          language: {
+            'baseListing': {
+              'title': 'Test App',
+              'description': 'in $language',
+              'releaseNotes': 'what the last release said',
+            },
+            'platformOverrides': <String, Object?>{},
+          },
+        },
+      },
+    };
+  }
 
   Future<void> _answer(HttpRequest request) async {
     final body = await request.fold(
@@ -164,8 +198,28 @@ class _FakeStore {
           'primaryName': 'Test App',
           'packageIdentityName': '1234Example.App',
           'publisherName': 'CN=Example',
+          if (publicPublished != null) ...{
+            'lastPublishedApplicationSubmission': {
+              'id': publicPublished!['id'],
+            },
+          },
+          if (publicPending != null) ...{
+            'pendingApplicationSubmission': {'id': publicPending!['id']},
+          },
         },
       );
+    }
+    const public = '$base/submissions';
+    if (path == public && what == 'create') {
+      if (publicPending != null) {
+        return (409, {'message': 'one is pending already'});
+      }
+      publicPending = {
+        ...publicPublished!,
+        'id': 'new${++_made}',
+        'status': 'PendingCommit',
+      };
+      return (200, _withAddress(publicPending!));
     }
     if (path == '$base/listflights') {
       return (
@@ -196,8 +250,14 @@ class _FakeStore {
       pending = submission('new${++_made}', 'PendingCommit', [...copied]);
       return (200, _withAddress(pending!));
     }
-    for (final one in [?published, ?pending]) {
-      final address = '$submissions/${one['id']}';
+    for (final one in [
+      ?published,
+      ?pending,
+      ?publicPublished,
+      ?publicPending,
+    ]) {
+      final isPublic = one == publicPublished || one == publicPending;
+      final address = '${isPublic ? public : submissions}/${one['id']}';
       if (path == address) {
         if (request.method != 'GET' &&
             withoutAddress &&
@@ -208,8 +268,23 @@ class _FakeStore {
           case 'GET':
             return (200, _withAddress(one));
           case 'DELETE':
-            pending = null;
+            if (isPublic) {
+              publicPending = null;
+            } else {
+              pending = null;
+            }
             return (200, '');
+          case 'PUT' when isPublic:
+            sent = jsonDecode(utf8.decode(body)) as _Json;
+            final pricing = sent!['pricing'] as Map? ?? {};
+            publicPending = {
+              ...sent!,
+              'applicationPackages': (sent!['applicationPackages']! as List)
+                  .cast<_Json>(),
+              // What Microsoft's own CLI warns of.
+              'pricing': {...pricing, 'priceId': pricing['priceId'] ?? 'Free'},
+            };
+            return (200, _withAddress(publicPending!));
           case 'PUT':
             sent = jsonDecode(utf8.decode(body)) as _Json;
             pending = {
@@ -253,7 +328,8 @@ class _FakeStore {
 
   _Json _withAddress(_Json submission) => {
     ...submission,
-    if (!withoutAddress || submission != pending) ...{
+    if (!withoutAddress ||
+        submission != pending && submission != publicPending) ...{
       'fileUploadUrl': '$host/blob?sv=2014-02-14&sig=$_signature&sp=rwl',
     },
   };
@@ -264,7 +340,8 @@ class _FakeStore {
       return false;
     }
     final names = ZipDecoder().decodeBytes(zip).files.map((f) => f.name);
-    return (submission['flightPackages']! as List<_Json>)
+    return ((submission['flightPackages'] ?? submission['applicationPackages'])!
+            as List<_Json>)
         .where((o) => o['fileStatus'] == 'PendingUpload')
         .every((o) => names.contains(o['fileName']));
   }
@@ -368,37 +445,40 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  /// Uploads [bytes], and says what came of it. The writes the server saw and
+  /// Runs [cmd] with [bytes], and says what came of it. The writes the server saw and
   /// the calls to `record` and `confirm` are in [_FakeStore.writes], in order.
   Future<({int code, String out, String err})> upload({
+    MicrosoftWrite cmd = MicrosoftWrite.upload,
     Uint8List? bytes,
     String file = 'app.msix',
     List<String> args = const [],
-    MicrosoftUploadDefaults? defaults,
+    MicrosoftWriteDefaults? defaults,
     void Function()? record,
     Duration pollFor = const Duration(minutes: 1),
     Duration pollEvery = Duration.zero,
-    void Function()? confirm,
+    void Function(String summary)? confirm,
   }) async {
     final path = '${dir.path}/$file';
     File(path).writeAsBytesSync(bytes ?? _msix());
     final out = StringBuffer();
     final err = StringBuffer();
-    final code = await runMicrosoftUpload(
-      buildMicrosoftUploadParser().parse(args),
+    final code = await runMicrosoftWrite(
+      cmd,
+      buildMicrosoftWriteParser(cmd).parse(args),
       defaults:
           defaults ??
-          MicrosoftUploadDefaults(
+          MicrosoftWriteDefaults(
             appId: _appId,
             flight: 'Testers',
             artifact: path,
             versionName: '2.0.1',
             buildNumber: '2196',
+            changelog: '${dir.path}/CHANGELOG.md',
           ),
       client: () => client,
-      confirm: (_) {
+      confirm: (summary) {
         store.writes.add('confirm');
-        confirm?.call();
+        confirm?.call(summary);
       },
       record: record ?? () => store.writes.add('record'),
       out: out,
@@ -712,7 +792,7 @@ void main() {
         store.writes.clear();
         await pendingIs('PendingCommit', []);
 
-        final result = await upload(confirm: change);
+        final result = await upload(confirm: (_) => change());
 
         expect(result.code, 1);
         expect(result.err, contains('changed in the meantime'));
@@ -1130,16 +1210,277 @@ void main() {
     });
   });
 
+  group('a public submission', () {
+    late File changelog;
+
+    setUp(() {
+      changelog = File('${dir.path}/CHANGELOG.md')
+        ..writeAsStringSync(
+          '## 2.0.1\n\n- New for all.\n- [windows] On Android phones too.\n'
+          '- [android] Not here.\n',
+        );
+      store.published = store.submission('live', 'Published', [
+        _package('2.0.2196.0'),
+      ]);
+      store.publicPublished = store.publicSubmission('public', 'Published', [
+        _package('1.10.0.0'),
+        _package('1.9.0.0', architecture: 'arm64'),
+      ]);
+    });
+
+    Future<({int code, String out, String err})> submit({
+      List<String> args = const [],
+      MicrosoftWriteDefaults? defaults,
+      void Function(String)? confirm,
+    }) => upload(
+      cmd: MicrosoftWrite.submit,
+      args: args,
+      defaults: defaults,
+      confirm: confirm,
+    );
+
+    _Json listing(String language) =>
+        ((store.sent!['listings']! as _Json)[language]!
+                as _Json)['baseListing']!
+            as _Json;
+
+    test('sends the package to everyone, and touches no flight', () async {
+      final flight = jsonEncode(store.published);
+      final result = await submit();
+
+      expect(result.err, isEmpty);
+      expect(result.code, 0);
+      expect(store.writes.take(4), ['confirm', 'record', 'create', 'update']);
+      expect(store.writes.last, 'commit');
+      expect(store.publicPending!['status'], 'PreProcessing');
+      expect(
+        [
+          for (final o
+              in (store.sent!['applicationPackages']! as List)
+                  .cast<_Json>()) ...[
+            '${o['fileName']} ${o['architecture']} ${o['fileStatus']}',
+          ],
+        ],
+        [
+          'old.msix x64 PendingDelete',
+          'old.msix arm64 Uploaded',
+          '$_storeName null PendingUpload',
+        ],
+      );
+      expect(store.sent, isNot(contains('flightPackages')));
+      expect(store.pending, isNull);
+      expect(jsonEncode(store.published), flight);
+      expect(result.out, contains('when it is public'));
+    });
+
+    test('keeps the price, and everything else it does not set', () async {
+      await submit();
+
+      expect(store.sent!['pricing'], {
+        'priceId': 'Tier1012',
+        'sales': <Object?>[],
+      });
+      expect(store.sent!['fieldNobodyKnows'], 7);
+      expect(store.sent!['targetPublishMode'], 'Immediate');
+      expect(
+        ((store.sent!['packageDeliveryOptions']! as Map)['packageRollout']
+            as Map)['isPackageRollout'],
+        isFalse,
+      );
+    });
+
+    test("writes What's new in every language of the listing", () async {
+      await submit();
+
+      for (final language in ['en-us', 'de-de']) {
+        expect(listing(language), {
+          'title': 'Test App',
+          'description': 'in $language',
+          'releaseNotes': '- New for all.\n- On Android phones too.',
+        });
+      }
+    });
+
+    test('takes a translation, however its file spells the language', () async {
+      File(
+        '${dir.path}/CHANGELOG.de-DE.md',
+      ).writeAsStringSync('## 2.0.1\n\n- Neu.\n');
+      var asked = '';
+      final result = await submit(confirm: (o) => asked = o);
+
+      expect(listing('de-de')['releaseNotes'], '- Neu.');
+      expect(listing('en-us')['releaseNotes'], contains('New for all'));
+      expect(asked, contains("What's new in de-de:\n    - Neu."));
+      // On a file system that ignores case, only this shows which was asked for.
+      expect(result.out, contains('de-DE ← CHANGELOG.de-DE.md'));
+    });
+
+    test('without words of its own, or with too many, is not sent', () async {
+      for (final (text, why) in [
+        ('## 1.0.0\n\n- Old.\n', 'has no section for 2.0.1'),
+        ('## 2.0.1\n\n- ${'x' * 1499}\n', 'allows 1500'),
+      ]) {
+        changelog.writeAsStringSync(text);
+        await expectLater(
+          submit(),
+          throwsA(
+            isA<ReleaseException>().having(
+              (e) => e.message,
+              'message',
+              contains(why),
+            ),
+          ),
+        );
+      }
+      changelog.writeAsStringSync('## 2.0.1\n\n- ${'x' * 1498}\n');
+      expect((await submit(args: ['--dry-run'])).code, 0);
+      expect(store.writes, ['record']);
+    });
+
+    test('of an app whose price would be lost is not started', () async {
+      for (final pricing in [
+        {'priceId': 'Base'},
+        {'priceId': ''},
+        {'priceId': null},
+        <String, Object?>{},
+        null,
+      ]) {
+        store.publicPublished!['pricing'] = pricing;
+        for (final args in [
+          <String>[],
+          ['--dry-run'],
+        ]) {
+          final result = await submit(args: args);
+          expect(result.code, 1, reason: '$pricing');
+          expect(result.err, contains('make the app free'));
+        }
+      }
+      expect(store.writes, isEmpty);
+    });
+
+    test('whose draft lost the price is taken back', () async {
+      final result = await submit(
+        confirm: (_) => store.publicPublished!['pricing'] = <String, Object?>{},
+      );
+
+      expect(result.code, 1);
+      expect(result.err, contains('make the app free'));
+      expect(store.writes, ['confirm', 'record', 'create', 'delete new1']);
+    });
+
+    test('of a listing that cannot be read is not started', () async {
+      store.publicPublished!['listings'] = <String, Object?>{};
+      final result = await submit();
+
+      expect(result.code, 1);
+      expect(result.err, contains('listing this tool cannot read'));
+      expect(store.writes, isEmpty);
+    });
+
+    test('needs testers who have this very build', () async {
+      final others = [
+        store.submission('live', 'Published', [_package('2.0.2195.0')]),
+        store.submission('live', 'Published', []),
+      ];
+      for (final live in others) {
+        store.published = live;
+        final result = await submit();
+        expect(result.code, 1);
+        expect(result.err, contains('testers do not have 2.0.2196.0'));
+      }
+      // On its way to them is not there yet.
+      store.pending = store.submission('next', 'Certification', [
+        _package('2.0.2196.0'),
+      ]);
+      expect((await submit()).code, 1);
+      expect(store.writes, isEmpty);
+    });
+
+    test('goes without them when told to, and says so', () async {
+      store.published = null;
+      var asked = '';
+      final result = await submit(
+        args: ['--untested'],
+        defaults: MicrosoftWriteDefaults(
+          appId: _appId,
+          artifact: '${dir.path}/app.msix',
+          versionName: '2.0.1',
+          buildNumber: '2196',
+          changelog: changelog.path,
+        ),
+        confirm: (o) => asked = o,
+      );
+
+      expect(result.err, isEmpty);
+      expect(result.code, 0);
+      expect(asked, contains('--untested'));
+      expect(asked, contains('EVERYONE'));
+    });
+
+    test('of another build in certification is exit 7', () async {
+      store.publicPending = store.publicSubmission('next', 'Certification', [
+        _package('2.0.2195.0'),
+      ]);
+      final result = await submit(args: ['--replace-pending']);
+
+      expect(result.code, storeBusyExit);
+      expect(result.err, contains('microsoft submit:'));
+      expect(store.writes, isEmpty);
+    });
+
+    test('that is there already is done, whatever testers have now', () async {
+      store.published = store.submission('live', 'Published', [
+        _package('2.0.2200.0'),
+      ]);
+      store.publicPublished = store.publicSubmission('public', 'Published', [
+        _package('2.0.2196.0'),
+      ]);
+      expect((await submit()).code, 0);
+      store.publicPublished = store.publicSubmission('public', 'Published', []);
+      store.publicPending = store.publicSubmission('next', 'Certification', [
+        _package('2.0.2196.0'),
+      ]);
+      expect((await submit()).code, 0);
+      expect(store.writes, isEmpty);
+    });
+
+    test('is not the first one of an app', () async {
+      store.publicPublished = null;
+      final result = await submit();
+
+      expect(result.code, 1);
+      expect(result.err, contains('never published'));
+      expect(store.writes, isEmpty);
+    });
+
+    test('says what is missing', () async {
+      for (final (defaults, what) in [
+        (const MicrosoftWriteDefaults(appId: 'a'), '--untested'),
+        (
+          const MicrosoftWriteDefaults(
+            appId: 'a',
+            flight: 'f',
+            artifact: 'x.msix',
+            versionName: '1.0.0',
+            buildNumber: '1',
+          ),
+          'which changelog?',
+        ),
+      ]) {
+        final result = await submit(defaults: defaults);
+        expect(result.code, 1);
+        expect(result.err, contains(what));
+      }
+    });
+  });
+
   test('what is missing is asked for', () async {
     for (final (defaults, what) in [
-      (const MicrosoftUploadDefaults(), 'which app?'),
-      (const MicrosoftUploadDefaults(appId: 'a'), 'which flight?'),
+      (const MicrosoftWriteDefaults(), 'which app?'),
+      (const MicrosoftWriteDefaults(appId: 'a'), 'which flight?'),
+      (const MicrosoftWriteDefaults(appId: 'a', flight: 'f'), 'which package?'),
       (
-        const MicrosoftUploadDefaults(appId: 'a', flight: 'f'),
-        'which package?',
-      ),
-      (
-        const MicrosoftUploadDefaults(
+        const MicrosoftWriteDefaults(
           appId: 'a',
           flight: 'f',
           artifact: 'x.msix',
@@ -1154,30 +1495,32 @@ void main() {
     }
   });
 
-  test('the upload record names this build', () {
-    final artifact = File('${dir.path}/app.msix')..writeAsBytesSync(_msix());
-    final parser = buildMicrosoftUploadParser();
+  for (final cmd in MicrosoftWrite.values) {
+    test('the record of ${cmd.name} names this build', () {
+      final artifact = File('${dir.path}/app.msix')..writeAsBytesSync(_msix());
+      final parser = buildMicrosoftWriteParser(cmd);
 
-    final request = uploadRecordFor(
-      commandName: 'upload',
-      parser: parser,
-      args: parser.parse([
-        '--artifact',
-        artifact.path,
-        '--build-number',
-        '2196',
-        '--commit',
-        'abc',
-        '--dry-run',
-      ]),
-      fallbackVersionName: () => '2.0.1',
-    )!;
+      final request = uploadRecordFor(
+        commandName: cmd.name,
+        parser: parser,
+        args: parser.parse([
+          '--artifact',
+          artifact.path,
+          '--build-number',
+          '2196',
+          '--commit',
+          'abc',
+          '--dry-run',
+        ]),
+        fallbackVersionName: () => '2.0.1',
+      )!;
 
-    expect(
-      (request.version, request.build, request.commit, request.dryRun),
-      ('2.0.1', '2196', 'abc', true),
-    );
-  });
+      expect(
+        (request.version, request.build, request.commit, request.dryRun),
+        ('2.0.1', '2196', 'abc', true),
+      );
+    });
+  }
 
   test('the command names what is missing, before it asks the Store', () {
     Process.runSync('git', ['init', '-q'], workingDirectory: dir.path);
@@ -1188,22 +1531,33 @@ void main() {
       '${dir.path}/.cux-ship.yaml',
     ).writeAsStringSync('microsoft:\n  app-id: "9X"\n  flight: Testers\n');
     File('${dir.path}/app.msix').writeAsBytesSync(_msix());
-    ProcessResult run(List<String> args) => Process.runSync(
-      Platform.resolvedExecutable,
-      [cliSnapshot, 'microsoft', 'upload', ...args],
-      workingDirectory: dir.path,
-      environment: {
-        for (final name in [
-          MicrosoftStoreCredentials.tenantIdVar,
-          MicrosoftStoreCredentials.clientIdVar,
-          MicrosoftStoreCredentials.clientSecretPathVar,
-        ]) ...{name: ''},
-      },
-    );
+    ProcessResult run(List<String> args, {String cmd = 'upload'}) =>
+        Process.runSync(
+          Platform.resolvedExecutable,
+          [cliSnapshot, 'microsoft', cmd, ...args],
+          workingDirectory: dir.path,
+          environment: {
+            for (final name in [
+              MicrosoftStoreCredentials.tenantIdVar,
+              MicrosoftStoreCredentials.clientIdVar,
+              MicrosoftStoreCredentials.clientSecretPathVar,
+            ]) ...{name: ''},
+          },
+        );
 
     final result = run(['--artifact', 'app.msix', '--build-number', '2196']);
     expect(result.exitCode, 1);
     expect(result.stderr, contains('MICROSOFT_STORE_TENANT_ID'));
+
+    File('${dir.path}/CHANGELOG.md').writeAsStringSync('## 2.0.1\n\n- Yes.\n');
+    final submit = run([
+      '--artifact',
+      'app.msix',
+      '--build-number',
+      '2196',
+    ], cmd: 'submit');
+    expect(submit.exitCode, 1);
+    expect(submit.stderr, contains('microsoft submit: MICROSOFT_STORE_TENANT'));
 
     final wrong = run(['--artifact', 'app.msix', '--build-number', '9']);
     expect(wrong.exitCode, 1);

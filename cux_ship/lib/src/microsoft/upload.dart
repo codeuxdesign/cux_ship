@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //   cux_ship microsoft upload --manifest dist/app.msix.manifest.json
+//   cux_ship microsoft submit --manifest dist/app.msix.manifest.json
 //
-// Hands one package to the testers of a package flight. Only ever a flight:
-// what everyone gets is `microsoft submit`, which is not built.
+// Hands one package to the testers of a package flight, or to everyone. One
+// file for both, because all but a few checks and the text are the same.
 //
 // The rules about what may be in the way are docs/design/microsoft-store.md §4.
 import 'dart:async';
@@ -11,17 +12,27 @@ import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:args/args.dart';
+import 'package:cux_ship_verify/release_notes.dart' show localeChangelogsBeside;
 import 'package:path/path.dart' as p;
 
 import '../confirm.dart' show Confirm;
+import '../locale_notes.dart';
 import '../release.dart' show ReleaseException;
 import 'package_identity.dart';
 import 'package_version.dart';
 import 'reads.dart';
 import 'store_client.dart';
 
-/// What `microsoft upload` exits with when the flight is still busy with
-/// another build.
+/// The commands that send a package.
+enum MicrosoftWrite {
+  /// To the testers of a flight.
+  upload,
+
+  /// To everyone.
+  submit,
+}
+
+/// What both exit with when the audience is still busy with another build.
 ///
 /// A code of its own because it is ordinary: a flight goes through
 /// certification too, for up to three business days, so a team that pushes
@@ -29,8 +40,32 @@ import 'store_client.dart';
 /// it. One for a release must not, since that build would never arrive.
 const storeBusyExit = 7;
 
-/// The arguments `microsoft upload` accepts.
-ArgParser buildMicrosoftUploadParser() => ArgParser()
+/// The Store's cap on *What's new in this version*, in each language.
+const microsoftReleaseNotesLimit = 1500;
+
+/// The arguments `microsoft upload` and `microsoft submit` accept.
+ArgParser buildMicrosoftWriteParser(MicrosoftWrite cmd) {
+  final parser = _sharedParser(cmd);
+  if (cmd == MicrosoftWrite.submit) {
+    parser
+      ..addFlag(
+        'untested',
+        negatable: false,
+        help:
+            'Send a build the testers of the flight do not have. Needs no '
+            'flight.',
+      )
+      ..addOption(
+        'changelog',
+        help:
+            'CHANGELOG.md to take "What\'s new" from, using the section for '
+            'the version being submitted. Defaults to the project\'s.',
+      );
+  }
+  return parser;
+}
+
+ArgParser _sharedParser(MicrosoftWrite cmd) => ArgParser()
   ..addOption(
     'app-id',
     help:
@@ -39,9 +74,14 @@ ArgParser buildMicrosoftUploadParser() => ArgParser()
   )
   ..addOption(
     'flight',
-    help:
+    help: switch (cmd) {
+      MicrosoftWrite.upload =>
         'The package flight to upload to, by name or id. Defaults to '
-        'microsoft.flight in .cux-ship.yaml.',
+            'microsoft.flight in .cux-ship.yaml.',
+      MicrosoftWrite.submit =>
+        'The package flight whose testers have to have this build, by name '
+            'or id. Defaults to microsoft.flight in .cux-ship.yaml.',
+    },
   )
   ..addOption(
     'manifest',
@@ -84,14 +124,15 @@ ArgParser buildMicrosoftUploadParser() => ArgParser()
     help: 'Check everything, ask the Store what it holds, and send nothing.',
   );
 
-/// What an upload is told by its surroundings rather than by its arguments.
-class MicrosoftUploadDefaults {
-  const MicrosoftUploadDefaults({
+/// What a run is told by its surroundings rather than by its arguments.
+class MicrosoftWriteDefaults {
+  const MicrosoftWriteDefaults({
     this.appId,
     this.flight,
     this.artifact,
     this.versionName,
     this.buildNumber,
+    this.changelog,
   });
 
   final String? appId;
@@ -99,6 +140,9 @@ class MicrosoftUploadDefaults {
   final String? artifact;
   final String? versionName;
   final String? buildNumber;
+
+  /// Only `submit` reads it: a flight has no text of its own.
+  final String? changelog;
 }
 
 /// The package to send, checked against the build it is said to be.
@@ -115,8 +159,8 @@ class _Package {
     final format = p.extension(path).toLowerCase().replaceFirst('.', '');
     if (format != 'msix' && format != 'msixbundle') {
       throw ReleaseException(
-        '$path is not an .msix or .msixbundle, which is what a package flight '
-        'takes',
+        '$path is not an .msix or .msixbundle, which is what the Store takes '
+        'here',
       );
     }
     final file = File(path);
@@ -193,7 +237,7 @@ class _Package {
       });
 }
 
-/// Uploads one package to a flight, and returns the exit code.
+/// Sends one package to a flight or to everyone, and returns the exit code.
 ///
 /// [record] writes the upload record. It is called after the reads and right
 /// before the first write, because "the Store is busy" is ordinary and would
@@ -202,9 +246,10 @@ class _Package {
 ///
 /// Throws a [ReleaseException] for an artifact that must not be sent, and lets
 /// those of [record] through, since a collision has an exit code of its own.
-Future<int> runMicrosoftUpload(
+Future<int> runMicrosoftWrite(
+  MicrosoftWrite cmd,
   ArgResults args, {
-  required MicrosoftUploadDefaults defaults,
+  required MicrosoftWriteDefaults defaults,
   required MicrosoftStoreClient Function() client,
   required Confirm confirm,
   required void Function() record,
@@ -213,8 +258,10 @@ Future<int> runMicrosoftUpload(
   Duration pollEvery = const Duration(seconds: 30),
   Duration pollFor = const Duration(minutes: 30),
 }) async {
+  final public = cmd == MicrosoftWrite.submit;
+  final untested = public && args.flag('untested');
   int fail(String message, [int code = 1]) {
-    err.writeln('cux_ship microsoft upload: $message');
+    err.writeln('cux_ship microsoft ${cmd.name}: $message');
     return code;
   }
 
@@ -230,10 +277,12 @@ Future<int> runMicrosoftUpload(
     );
   }
   final flight = pick('flight', defaults.flight);
-  if (flight == null) {
+  if (flight == null && !untested) {
     return fail(
       'which flight? Pass --flight, or set microsoft.flight in '
-      '.cux-ship.yaml',
+      '.cux-ship.yaml'
+      '${public ? '. Its testers have to have the build first; '
+                '--untested sends it without' : ''}',
     );
   }
   final artifact = pick('artifact', defaults.artifact);
@@ -246,6 +295,13 @@ Future<int> runMicrosoftUpload(
     return fail(
       'which build is it? Pass --manifest, or --version-name and '
       '--build-number',
+    );
+  }
+  final changelog = public ? pick('changelog', defaults.changelog) : null;
+  if (public && changelog == null) {
+    return fail(
+      'which changelog? There is no CHANGELOG.md, so pass --changelog. '
+      'Without one, the last release\'s "What\'s new" would go out again',
     );
   }
   final package = _Package.read(
@@ -261,11 +317,23 @@ Future<int> runMicrosoftUpload(
     if (wrong != null) {
       return fail(wrong);
     }
-    final audience = await readStoreAudience(store, appId, flight: flight);
+    final audience = await readStoreAudience(
+      store,
+      appId,
+      flight: public ? null : flight,
+    );
+    final who = public ? 'the public' : audience.name;
+    if (public && audience.published == null) {
+      return fail(
+        'the app was never published. The first submission has to be made in '
+        'Partner Center, where the listing, the price and the age ratings are',
+      );
+    }
     final upload = _Upload(
+      cmd: cmd,
       store: store,
       appId: appId,
-      flightId: audience.flightId!,
+      flightId: audience.flightId,
       isNew: audience.published == null,
       package: package,
       out: out,
@@ -276,14 +344,14 @@ Future<int> runMicrosoftUpload(
 
     final live = audience.published;
     if (package.isIn(live)) {
-      out.writeln('==> ${audience.name} already has ${package.version}');
+      out.writeln('==> $who already has ${package.version}');
       return 0;
     }
     final highest = live?.newestWhere(package.replaces);
     if (highest != null && highest.compareTo(package.version) > 0) {
       return fail(
-        '${audience.name} already has $highest, which is higher than '
-        '${package.version}, so no tester would be offered this build',
+        '$who already has $highest, which is higher than '
+        '${package.version}, so nobody would be offered this build',
       );
     }
 
@@ -298,8 +366,9 @@ Future<int> runMicrosoftUpload(
           return fail(
             'the Store is busy with another build:\n'
             '${_describe(audience)}\n'
-            '  It takes one at a time for each flight. Upload again when this '
-            'one is through.',
+            '  It takes one at a time for '
+            '${public ? 'the public' : 'each flight'}. Run this again when '
+            'that one is through.',
             storeBusyExit,
           );
         }
@@ -323,7 +392,7 @@ Future<int> runMicrosoftUpload(
       if (!untouched && !args.flag('replace-pending')) {
         return fail(
           'a submission is in the way:\n${_describe(audience)}\n'
-          '  It is left over from an upload that did not finish, or somebody '
+          '  It is left over from a run that did not finish, or somebody '
           'is working on it in Partner Center. Pass --replace-pending to '
           'replace it.',
         );
@@ -339,7 +408,7 @@ Future<int> runMicrosoftUpload(
                   'published anything.'
             : 'Delete it there, and run this again.';
         return fail(
-          'the pending submission of ${audience.name} was made in Partner '
+          'the pending submission of $who was made in Partner '
           'Center, where the Store gives no address to upload to:\n'
           '${_describe(audience)}\n'
           '  $advice',
@@ -347,23 +416,68 @@ Future<int> runMicrosoftUpload(
       }
     }
 
+    if (public && !untested) {
+      final testers = await readStoreAudience(store, appId, flight: flight);
+      if (!package.isIn(testers.published)) {
+        return fail(
+          'the testers do not have ${package.version}:\n'
+          '${_describe(testers)}\n'
+          '  Give it to them first with `microsoft upload`, or pass '
+          '--untested.',
+        );
+      }
+    }
+    var languages = const <String>[];
+    String Function(String language)? whatsNew;
+    if (public) {
+      // The draft will be a copy of this one. Everything about it is asked
+      // before a write, and in a dry run too.
+      final live = await store.submission(appId, audience.published!.id);
+      _requirePrice(live);
+      languages = _languages(live).keys.toList();
+      String spelled(String language) => _asInFileName(language, changelog!);
+      final notes = resolveLocaleNotes(
+        changelog: changelog!,
+        version: versionName,
+        platform: 'windows',
+        locales: languages.map(spelled),
+        limit: microsoftReleaseNotesLimit,
+        store: 'the Microsoft Store',
+        fail: (message) => throw ReleaseException(message),
+        say: out.writeln,
+      )!;
+      whatsNew = (language) => notes.textFor(spelled(language));
+    }
+
     final dryRun = args.flag('dry-run');
     final summary = [
-      dryRun
-          ? '\nWould upload to the Microsoft Store:'
-          : '\nAbout to upload to the Microsoft Store:',
+      '\n${dryRun ? 'Would' : 'About to'} ${cmd.name} to the Microsoft Store:',
       '  package  ${package.name}, ${package.version} for '
           '${(package.identity.architectures.toList()..sort()).join(', ')}',
-      '  to       ${audience.name} of ${app['primaryName'] ?? 'the app'} '
-          '($appId)',
+      '  to       ${public ? 'EVERYONE' : audience.name}'
+          '${public ? ' who has or gets' : ' of'} '
+          '${app['primaryName'] ?? 'the app'} ($appId)',
+      if (public) ...[
+        untested
+            ? '  testers  not asked whether they have it (--untested)'
+            : '  testers  have this version',
+      ],
       if (pending != null) ...[
         '  ${upload.isNew ? 'fills in the first' : 'deletes  the pending'} '
             'submission: '
             '${pending.packages.isEmpty ? 'no packages' : pending.packages.join(', ')}'
             ' — ${pending.state.says}',
       ],
+      if (whatsNew != null) ...[
+        for (final language in languages) ...[
+          "  What's new in $language:",
+          for (final line in whatsNew(language).split('\n')) ...['    $line'],
+        ],
+      ],
       '  Microsoft certifies it first, which can take three business days.',
-      '  What the public can install does not change.\n',
+      public
+          ? '  After that it goes out by itself.\n'
+          : '  What the public can install does not change.\n',
     ].join('\n');
     if (dryRun) {
       out.writeln(summary);
@@ -372,13 +486,17 @@ Future<int> runMicrosoftUpload(
       return 0;
     }
     confirm(summary);
-    return await upload.send(replacing: pending, record: record);
+    return await upload.send(
+      replacing: pending,
+      whatsNew: whatsNew,
+      record: record,
+    );
   } on MicrosoftStoreException catch (e) {
     return fail(e.message);
   }
 }
 
-/// What the flight has pending, as `microsoft status` says it.
+/// What the audience has, as `microsoft status` says it.
 String _describe(StoreAudience audience) => audience.lines.join('\n');
 
 /// Why the package is not one of this app, or null when it is.
@@ -398,9 +516,57 @@ String? _identityMismatch(Map<String, dynamic> app, PackageIdentity package) {
   return null;
 }
 
+/// Throws unless [submission] has a price that can be sent back.
+///
+/// The whole document is replaced, price included. Microsoft takes one without
+/// a price id and makes the app free, and refuses `Base`, which is what it
+/// reports for an app priced per market. Its own CLI stops for the same ones.
+void _requirePrice(Map<String, dynamic> submission) {
+  final pricing = submission['pricing'];
+  final id = pricing is Map ? pricing['priceId'] : null;
+  if (id is! String || id.trim().isEmpty || id.toLowerCase() == 'base') {
+    throw MicrosoftStoreException(
+      'the Microsoft Store reports '
+      '${id is String && id.trim().isNotEmpty ? 'the price "$id"' : 'no price'}'
+      ' for this app, which cannot be sent back. Going on could make the app '
+      'free, so nothing was submitted.\n'
+      '  Submit this release in Partner Center. Its Packages page can copy the '
+      'package from the flight.',
+    );
+  }
+}
+
+/// [language] as the file beside [changelog] for it is spelled.
+///
+/// Microsoft writes `de-de` where the other stores, and so the file names, have
+/// `de-DE`. Without this, a translation would be passed over on a file system
+/// that tells the two apart, and only there.
+String _asInFileName(String language, String changelog) =>
+    localeChangelogsBeside(changelog).keys.firstWhere(
+      (o) => o.toLowerCase() == language.toLowerCase(),
+      orElse: () => language,
+    );
+
+/// The listing of each language in [submission].
+Map<String, Map<String, dynamic>> _languages(Map<String, dynamic> submission) {
+  final listings = submission['listings'];
+  if (listings is! Map<String, dynamic> ||
+      listings.isEmpty ||
+      listings.values.any(
+        (o) => o is! Map || o['baseListing'] is! Map<String, dynamic>,
+      )) {
+    throw MicrosoftStoreException(
+      'the Microsoft Store answered with a listing this tool cannot read, so '
+      '"What\'s new" cannot be written',
+    );
+  }
+  return listings.cast<String, Map<String, dynamic>>();
+}
+
 /// The part that writes.
 class _Upload {
   _Upload({
+    required this.cmd,
     required this.store,
     required this.appId,
     required this.flightId,
@@ -414,9 +580,12 @@ class _Upload {
 
   static const _attempts = 3;
 
+  final MicrosoftWrite cmd;
   final MicrosoftStoreClient store;
   final String appId;
-  final String flightId;
+
+  /// Null for the public.
+  final String? flightId;
 
   /// Whether the flight has never published anything.
   ///
@@ -438,6 +607,7 @@ class _Upload {
   /// Everything from the first write on.
   Future<int> send({
     required StoreSubmission? replacing,
+    required String Function(String language)? whatsNew,
     required void Function() record,
   }) async {
     final temporary = Directory.systemTemp.createTempSync('cux_ship_msix');
@@ -461,7 +631,7 @@ class _Upload {
         await store.updateSubmission(
           appId,
           draft.id,
-          _filledIn(draft.document, emptied: first != null),
+          _filledIn(draft.document, emptied: first != null, whatsNew: whatsNew),
           flightId: flightId,
         );
         await _transfer(address, archive);
@@ -520,7 +690,7 @@ class _Upload {
           throw MicrosoftStoreException(
             '${e.message}\n'
             '  There is a draft now, probably from this run. If nobody else is '
-            'working on the flight, run this again with --replace-pending.',
+            'working on it, run this again with --replace-pending.',
           );
         }
         if (attempt == _attempts) {
@@ -538,8 +708,13 @@ class _Upload {
   Map<String, dynamic> _filledIn(
     Map<String, dynamic> draft, {
     required bool emptied,
+    required String Function(String language)? whatsNew,
   }) {
-    final packages = draft['flightPackages'];
+    if (flightId == null) {
+      _requirePrice(draft);
+    }
+    final key = flightId == null ? 'applicationPackages' : 'flightPackages';
+    final packages = draft[key];
     if (packages is! List || packages.any((o) => o is! Map<String, dynamic>)) {
       throw MicrosoftStoreException(
         'the Microsoft Store made a draft with a list of packages this tool '
@@ -550,7 +725,22 @@ class _Upload {
     final rollout = options is Map ? options['packageRollout'] : null;
     return {
       ...draft,
-      'flightPackages': [
+      if (whatsNew != null) ...{
+        'listings': {
+          for (final MapEntry(key: language, value: listing) in _languages(
+            draft,
+          ).entries) ...{
+            language: {
+              ...listing,
+              'baseListing': {
+                ...listing['baseListing'] as Map<String, dynamic>,
+                'releaseNotes': whatsNew(language),
+              },
+            },
+          },
+        },
+      },
+      key: [
         for (final old in packages.cast<Map<String, dynamic>>()) ...[
           // One that never arrived is not there to be deleted, and its file
           // would be missing from the zip. Microsoft's own CLI drops it too.
@@ -570,7 +760,7 @@ class _Upload {
           'minimumSystemRam': 'None',
         },
       ],
-      // A partial rollout would be inherited, and most testers would then not
+      // A partial rollout would be inherited, and most devices would then not
       // get the build without anybody having said so.
       if (options is Map<String, dynamic> &&
           rollout is Map<String, dynamic>) ...{
@@ -649,7 +839,7 @@ class _Upload {
       err.writeln('==> left the submission alone, since it is ${state.says}');
     } on MicrosoftStoreException catch (e) {
       err.writeln(
-        '==> could not delete the draft, so the next upload may need '
+        '==> could not delete the draft, so the next run may need '
         '--replace-pending: ${e.message}',
       );
     }
@@ -677,7 +867,8 @@ class _Upload {
       if (state.isAccepted) {
         out.writeln(
           '==> Microsoft accepted ${package.version}, and it is ${state.says}. '
-          '`cux_ship microsoft status` says when testers have it.',
+          '`cux_ship microsoft status` says when '
+          '${flightId == null ? 'it is public' : 'testers have it'}.',
         );
         return 0;
       }
@@ -688,21 +879,21 @@ class _Upload {
           state == SubmissionState.draft) {
         err.writeln(
           [
-            'cux_ship microsoft upload: Microsoft did not accept the package: '
+            'cux_ship microsoft ${cmd.name}: Microsoft did not accept the package: '
                 '${submission.rawState}',
             for (final problem in submission.problems) ...['  $problem'],
             for (final report in submission.reports) ...[
               '  certification report: $report',
             ],
             '  The submission is still there. Pass --replace-pending to the '
-                'next upload.',
+                'next run.',
           ].join('\n'),
         );
         return 1;
       }
       if (waited.elapsed >= pollFor) {
         err.writeln(
-          'cux_ship microsoft upload: after ${pollFor.inMinutes} minutes the '
+          'cux_ship microsoft ${cmd.name}: after ${pollFor.inMinutes} minutes the '
           'package is still ${state.says} (${submission.rawState}). It was '
           'sent; run the same command again to go on waiting.',
         );

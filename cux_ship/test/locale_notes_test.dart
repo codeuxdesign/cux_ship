@@ -240,6 +240,19 @@ void main() {
       _write('CHANGELOG.md', '## 1.1.9\n\n- Drag files in on Android\n');
     });
 
+    test('is fine everywhere else', () {
+      for (final platform in ['android', 'windows']) {
+        expect(
+          _resolve(
+            {'en-US'},
+            platform: platform,
+            limit: appStoreReleaseNotesLimit,
+          )!.defaultText,
+          contains('on Android'),
+        );
+      }
+    });
+
     test('is refused on ios and macos, quoting the line', () {
       for (final platform in ['ios', 'macos']) {
         expect(

@@ -158,7 +158,7 @@ BuildManifest? _manifest(Command<void> command) {
 /// upload it could not vouch for. The second is recoverable and the first is
 /// not.
 ///
-/// Only for `upload`; a promote moves a build the store already holds and is
+/// Only for `upload` and `submit`; a promote moves a build the store already holds and is
 /// not the moment anything was published *from* this repository. Only when the
 /// subcommand actually carries the options, so a parser that never declared
 /// `--commit` is skipped rather than interrogated.
@@ -192,8 +192,9 @@ class UploadRecordRequest {
 ///
 /// Three things disqualify a run, and each was learned rather than designed:
 ///
-/// - **Not `upload`.** A promote moves a build the store already holds and is
-///   not the moment anything was published from this repository.
+/// - **Neither `upload` nor `submit`**, the commands that send an artifact. A
+///   promote moves a build the store already holds and is not the moment
+///   anything was published from this repository.
 /// - **A subcommand that does not declare `--commit`.** A parser that never
 ///   had the option is skipped rather than interrogated.
 /// - **No artifact in the run.** `play upload --metadata` publishes a listing
@@ -221,7 +222,8 @@ UploadRecordRequest? uploadRecordFor({
   // which is every caller using `--manifest`, the flag that exists to supply it.
   // Nothing failed: the guard is the silent kind, and `record-uploads: true`
   // read as working for as long as nobody looked for the tag.
-  if (commandName != 'upload' || !parser.options.containsKey('commit')) {
+  if (!const {'upload', 'submit'}.contains(commandName) ||
+      !parser.options.containsKey('commit')) {
     return null;
   }
   String? opt(String name) =>
@@ -862,7 +864,9 @@ class _MicrosoftCommand extends Command<void> {
     for (final cmd in MicrosoftRead.values) {
       addSubcommand(_MicrosoftReadCommand(cmd));
     }
-    addSubcommand(_MicrosoftUploadCommand());
+    for (final cmd in MicrosoftWrite.values) {
+      addSubcommand(_MicrosoftWriteCommand(cmd));
+    }
   }
 
   @override
@@ -917,18 +921,28 @@ class _MicrosoftReadCommand extends Command<void> {
   }
 }
 
-class _MicrosoftUploadCommand extends Command<void> {
-  @override
-  final ArgParser argParser = buildMicrosoftUploadParser();
+class _MicrosoftWriteCommand extends Command<void> {
+  _MicrosoftWriteCommand(this.cmd) : argParser = buildMicrosoftWriteParser(cmd);
+
+  final MicrosoftWrite cmd;
 
   @override
-  String get name => 'upload';
+  final ArgParser argParser;
 
   @override
-  String get description =>
+  String get name => cmd.name;
+
+  @override
+  String get description => switch (cmd) {
+    MicrosoftWrite.upload =>
       'Upload an .msix or .msixbundle to the testers of a package flight. '
-      'Never changes what the public can install. Exits 7 while the flight is '
-      'busy with another build.';
+          'Never changes what the public can install. Exits 7 while the flight '
+          'is busy with another build.',
+    MicrosoftWrite.submit =>
+      'Submit an .msix or .msixbundle to everyone, with "What\'s new" from the '
+          'changelog. Refuses a build the testers of the flight do not have. '
+          'Exits 7 while the Store is busy with another build.',
+  };
 
   @override
   Future<void> run() async {
@@ -937,9 +951,11 @@ class _MicrosoftUploadCommand extends Command<void> {
     final manifest = _manifest(this);
     SubmissionApiClient? opened;
     try {
-      exitCode = await runMicrosoftUpload(
+      exitCode = await runMicrosoftWrite(
+        cmd,
         argResults!,
-        defaults: MicrosoftUploadDefaults(
+        defaults: MicrosoftWriteDefaults(
+          changelog: project.changelog,
           appId: config.microsoft?.appId,
           flight: config.microsoft?.flight,
           artifact: manifest?.artifactPath,

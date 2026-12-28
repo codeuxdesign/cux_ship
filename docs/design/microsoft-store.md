@@ -130,7 +130,11 @@ One flight upload is these calls, all below
 `submit` also writes *What's new* from the changelog, for each language the
 listing already has (the limit is 1500 characters). Otherwise the copied draft
 would republish the previous release's text. The rest of the listing is out of
-scope.
+scope. Microsoft writes the languages in lower case, so `CHANGELOG.de-DE.md` is
+matched to `de-de` without regard to it.
+
+**The first public submission is made in Partner Center.** There is nothing to
+copy the listing, the price and the age ratings from, so `submit` refuses.
 
 The API answers 409 for an app that uses mandatory updates, and that is reported
 as what it is. The CLI's limit to free products is not one we inherit, but only a
@@ -339,10 +343,8 @@ ordinary (`upload-record-scope.md`).
 **One difference in order.** The other stores write the tag before any contact.
 Here the reads come first and the tag is written immediately before the first
 write. "The Store is busy" will be common, and it would otherwise leave a tag for
-an upload that was never attempted. Neither half works in `runner.dart` as it
-stands: `uploadRecordFor` answers only for a command named `upload`, and the
-record is written before the store's command starts. So the name check widens to
-`submit`, and the command is handed a callback to record with.
+an upload that was never attempted. So `uploadRecordFor` answers for `submit` as
+well as `upload`, and the command is handed a callback to record with.
 
 **Events.** `upload --json` streams a new kind, `microsoft.upload`, with the
 states `documents.dart` already has. Blocks give it byte progress, like Play. It
@@ -417,9 +419,9 @@ Each is one pull request, and each is useful if the next never happens.
    `build-number`. One step, because a credential nothing reads cannot be tried.
    **Built**, and `status` run against the account.
 3. **`microsoft upload`**: flights, §4's table, the tag, and exit code 7.
-   **Built**, and the first package was accepted on 2026-12-28. The name check of §6 widens
-   to `submit` with step 4.
-4. **`microsoft submit`**, with *What's new* and the price guard.
+   **Built**, and the first package was accepted on 2026-12-28.
+4. **`microsoft submit`**, with *What's new* and the price guard. **Built**, and
+   a dry run against the account works. §7 says what comes before a real one.
 5. **Rollouts**: `submit --rollout` together with `microsoft rollout`. Not
    earlier, because a rollout nobody can finalize blocks the next release.
 6. **`--json`** for `status` and `upload`.

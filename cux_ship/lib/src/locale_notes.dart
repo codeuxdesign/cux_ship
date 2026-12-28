@@ -251,7 +251,9 @@ void _refuseOtherStoreNames(
   required String source,
   required Never Function(String) fail,
 }) {
-  if (platform == 'android') {
+  // Apple's rule and no other store's: `android` and `windows` notes may name
+  // whom they like.
+  if (platform != 'ios' && platform != 'macos') {
     return;
   }
   final named = otherStoreNamed(text);
