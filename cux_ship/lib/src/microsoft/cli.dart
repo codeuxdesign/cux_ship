@@ -5,8 +5,8 @@
 //   cux_ship microsoft status
 //   cux_ship microsoft build-number --submitted
 //
-// The Microsoft Store. Reads only so far; the uploads are designed in
-// docs/design/microsoft-store.md and not built.
+// The Microsoft Store: the version of a package, and the reads. The upload is
+// in upload.dart.
 import 'dart:io';
 
 import 'package:args/args.dart';

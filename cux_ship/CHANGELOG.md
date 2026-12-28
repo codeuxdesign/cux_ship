@@ -25,6 +25,14 @@ of the flight configured in `.cux-ship.yaml` under `microsoft: {app-id, flight}`
 and with `--submitted` also counts a build Microsoft has accepted but not
 published.
 
+**`microsoft upload`** hands an `.msix` or `.msixbundle` to the testers of a
+package flight, and never changes what the public can install. It ends when
+Microsoft accepts the package; certification follows. It refuses a package whose
+version does not carry its build number, and one of another app. While the flight
+is busy with another build it exits **7**, a new code, exported as
+`storeBusyExit`. A draft or a failed submission in the way is deleted only with
+`--replace-pending`, except the empty draft that comes with a new flight. **Not yet tried on a real account.**
+
 **`secrets add microsoft-store`** stores the credential they need, as
 `microsoft.store_api`. `secrets exec` hands over the client secret as a file and
 never as a value.

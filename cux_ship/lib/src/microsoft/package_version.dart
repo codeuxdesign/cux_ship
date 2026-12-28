@@ -88,6 +88,10 @@ class PackageVersion implements Comparable<PackageVersion> {
   /// The fourth number, which the Store reserves: 0 in anything submitted.
   final int revision;
 
+  /// This without the fourth number. The Store reserves that one and may change
+  /// it, so two versions that differ in it alone are the same build.
+  PackageVersion get asSubmitted => PackageVersion(major, minor, build, 0);
+
   /// Which of two a device is given: the higher one.
   @override
   int compareTo(PackageVersion other) {
