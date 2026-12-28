@@ -142,14 +142,18 @@ The ZIP needs `package:archive`, which the reader in §3 already uses.
 `Identity` element: name, publisher, version and architecture. In an `.msix` that
 is `AppxManifest.xml`; in an `.msixbundle` it is
 `AppxMetadata/AppxBundleManifest.xml`, which lists each inner package with its
-own architecture. An inner application of another version than its bundle is
-refused.
+own architecture. For a bundle it is the applications inside that are compared
+with the manifest, and they have to agree with each other. The bundle's own
+version cannot be required to match: `makeappx bundle` uses the current date and
+time when it is given none. The Store goes by that one, though, so `upload` and
+`submit` need both to be the build's.
 
 It uses `package:archive` and not `unzip`, which the `.aab`, `.apk` and `.ipa`
 readers spawn. This format is built on Windows, where `unzip` is not part of the
 system, and a reader that cannot run refuses: spawning would have broken
 `manifest write` on the machine that builds the package. `image` already brings
-`archive` in, so a consumer's lockfile gains nothing.
+`archive` in, so a consumer gains no package, though one locked to an `image`
+before 4.5.2 moves from archive 3 to 4.
 
 **What Microsoft requires of a version:**
 

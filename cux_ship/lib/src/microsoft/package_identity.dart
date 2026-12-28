@@ -32,6 +32,7 @@ class PackageIdentity {
     required this.name,
     required this.publisher,
     required this.version,
+    required this.applicationVersion,
     required this.architectures,
   });
 
@@ -41,7 +42,15 @@ class PackageIdentity {
   /// The publisher, e.g. `CN=…`. The Store compares it with the account's.
   final String publisher;
 
+  /// The version of the file itself, which is what the Store compares.
   final PackageVersion version;
+
+  /// The version of the application inside, which is what the build set.
+  ///
+  /// The same as [version] for an `.msix`. A bundle's own version is set
+  /// separately, and `makeappx bundle` stamps the date and time when nobody
+  /// gives it one, so it says nothing about the build.
+  final PackageVersion applicationVersion;
 
   /// The processors this runs on. One for an `.msix`, and one per application
   /// package for a bundle.
@@ -54,10 +63,12 @@ class PackageIdentity {
 PackageIdentity readPackageManifest(String xml) {
   final root = _root(xml, 'Package');
   final identity = _identity(root);
+  final version = PackageVersion.parse(_attribute(identity, 'Version'));
   return PackageIdentity(
     name: _attribute(identity, 'Name'),
     publisher: _attribute(identity, 'Publisher'),
-    version: PackageVersion.parse(_attribute(identity, 'Version')),
+    version: version,
+    applicationVersion: version,
     // Optional, and absent means it carries no code for any one processor.
     architectures: {
       identity.getAttribute('ProcessorArchitecture')?.toLowerCase() ??
@@ -68,14 +79,14 @@ PackageIdentity readPackageManifest(String xml) {
 
 /// Reads the `Bundle` document of an `.msixbundle`.
 ///
-/// **Every application package inside has to carry the bundle's own version.**
-/// The two are set separately, so a bundle can be given the right number around
-/// a stale package, and it is the package that runs. Resource packages —
-/// languages, image scales — hold no code and are not looked at.
+/// **The application packages inside have to agree with each other**, because
+/// one of another version is a stale build for whoever has that processor. The
+/// bundle's own version may differ: see [PackageIdentity.applicationVersion].
+/// Resource packages — languages, image scales — hold no code and are not
+/// looked at.
 PackageIdentity readBundleManifest(String xml) {
   final root = _root(xml, 'Bundle');
   final identity = _identity(root);
-  final version = PackageVersion.parse(_attribute(identity, 'Version'));
 
   final applications = [
     for (final packages in _children(root, 'Packages')) ...[
@@ -88,19 +99,22 @@ PackageIdentity readBundleManifest(String xml) {
   if (applications.isEmpty) {
     throw const FormatException('it lists no application package');
   }
-  for (final application in applications) {
-    final inner = PackageVersion.parse(_attribute(application, 'Version'));
-    if (inner != version) {
-      throw FormatException(
-        'the bundle is version $version and the package '
-        '${application.getAttribute('FileName') ?? 'inside it'} is $inner',
-      );
-    }
+  final versions = {
+    for (final application in applications) ...{
+      PackageVersion.parse(_attribute(application, 'Version')),
+    },
+  };
+  if (versions.length != 1) {
+    throw FormatException(
+      'the application packages in it are of different versions '
+      '(${versions.join(', ')})',
+    );
   }
   return PackageIdentity(
     name: _attribute(identity, 'Name'),
     publisher: _attribute(identity, 'Publisher'),
-    version: version,
+    version: PackageVersion.parse(_attribute(identity, 'Version')),
+    applicationVersion: versions.single,
     architectures: {
       for (final application in applications) ...{
         application.getAttribute('Architecture')?.toLowerCase() ?? 'neutral',
@@ -132,6 +146,13 @@ PackageIdentity readPackageIdentity(String path, String format) {
     throw ReleaseException(
       'cannot cross-check $file: $entry could not be read out of it '
       '(${e.message})',
+    );
+  } on RangeError catch (e) {
+    // The 64-bit sizes `makeappx` writes are taken as they stand, so a damaged
+    // one asks for a range that does not exist.
+    throw ReleaseException(
+      'cannot cross-check $file: it declares sizes that run past its own '
+      'bytes ($e), so it is damaged',
     );
   } finally {
     input.closeSync();

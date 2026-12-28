@@ -8,8 +8,9 @@
 // through this reader yet — docs/design/microsoft-store.md says so too.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
+import 'package:archive/archive.dart' hide ZLibEncoder;
 import 'package:cux_ship/src/baked_facts.dart';
 import 'package:cux_ship/src/build_manifest.dart';
 import 'package:cux_ship/src/microsoft/package_identity.dart';
@@ -50,6 +51,48 @@ String _bundle({String version = '2.0.2196.0', String? packages}) =>
 String _inner(String architecture, {String version = '2.0.2196.0'}) =>
     '    <Package Type="application" Version="$version" '
     'Architecture="$architecture" FileName="app_$architecture.msix"/>\n';
+
+/// A zip of one entry with its sizes in zip64 fields and after the data, which
+/// is how `makeappx` writes one and `ZipEncoder` does not.
+///
+/// [sizeAt] is where the end record keeps the size of the central directory.
+({Uint8List bytes, int sizeAt}) _zip64(String name, List<int> data) {
+  Uint8List n(List<(int width, int value)> fields) {
+    final out = BytesBuilder();
+    for (final (width, value) in fields) {
+      final field = ByteData(8)..setUint64(0, value, Endian.little);
+      out.add(field.buffer.asUint8List(0, width));
+    }
+    return out.toBytes();
+  }
+
+  const unknown = 0xFFFFFFFF;
+  final file = utf8.encode(name);
+  final packed = ZLibEncoder(raw: true).convert(data);
+  final crc = getCrc32(data);
+
+  final out = BytesBuilder()
+    ..add(n([(4, 0x04034b50), (2, 45), (2, 8), (2, 8), (4, 0), (4, 0)]))
+    ..add(n([(4, 0), (4, 0), (2, file.length), (2, 0)]))
+    ..add(file)
+    ..add(packed)
+    ..add(n([(4, 0x08074b50), (4, crc), (8, packed.length), (8, data.length)]));
+  final directoryAt = out.length;
+  out
+    ..add(n([(4, 0x02014b50), (2, 45), (2, 45), (2, 8), (2, 8), (4, 0)]))
+    ..add(n([(4, crc), (4, unknown), (4, unknown), (2, file.length), (2, 28)]))
+    ..add(n([(2, 0), (2, 0), (2, 0), (4, 0), (4, unknown)]))
+    ..add(file)
+    ..add(n([(2, 1), (2, 24), (8, data.length), (8, packed.length), (8, 0)]));
+  final endAt = out.length;
+  out
+    ..add(n([(4, 0x06064b50), (8, 44), (2, 45), (2, 45), (4, 0), (4, 0)]))
+    ..add(n([(8, 1), (8, 1), (8, endAt - directoryAt), (8, directoryAt)]))
+    ..add(n([(4, 0x07064b50), (4, 0), (8, endAt), (4, 1)]))
+    ..add(n([(4, 0x06054b50), (2, 0), (2, 0), (2, 0xFFFF), (2, 0xFFFF)]))
+    ..add(n([(4, unknown), (4, unknown), (2, 0)]));
+  return (bytes: out.toBytes(), sizeAt: endAt + 40);
+}
 
 Matcher _refusal(String text) => throwsA(
   isA<ReleaseException>().having((e) => e.message, 'message', contains(text)),
@@ -129,7 +172,7 @@ void main() {
       expect(identity.architectures, {'x64', 'arm64'});
     });
 
-    test('a bundle around a package of another version is refused', () {
+    test('a bundle of applications that disagree is refused', () {
       expect(
         () => readBundleManifest(
           _bundle(
@@ -137,8 +180,15 @@ void main() {
                 '${_inner('x64')}${_inner('arm64', version: '2.0.2195.0')}',
           ),
         ),
-        _malformed('app_arm64.msix is 2.0.2195.0'),
+        _malformed('different versions (2.0.2196.0, 2.0.2195.0)'),
       );
+    });
+
+    test('a bundle stamped with the date still says which build it holds', () {
+      final identity = readBundleManifest(_bundle(version: '2026.1228.1415.0'));
+
+      expect('${identity.version}', '2026.1228.1415.0');
+      expect('${identity.applicationVersion}', '2.0.2196.0');
     });
 
     test('a bundle with no application in it is refused', () {
@@ -155,8 +205,10 @@ void main() {
         _malformed('0 Identity elements'),
       );
       expect(
-        () => readPackageManifest('<Package><Identity Name="a"/></Package>'),
-        _malformed('no Publisher'),
+        () => readPackageManifest(
+          '<Package><Identity Version="1.0.0.0"/></Package>',
+        ),
+        _malformed('no Name'),
       );
     });
   });
@@ -190,6 +242,38 @@ void main() {
       final facts = readBakedFacts(bundle, 'msixbundle');
       expect('${facts?.packageVersion}', '2.0.2196.0');
       expect(facts?.source, 'AppxMetadata/AppxBundleManifest.xml');
+    });
+
+    test('a bundle is compared by its application, and its own is said', () {
+      final facts = readBakedFacts(
+        write('app.msixbundle', {
+          'AppxMetadata/AppxBundleManifest.xml': utf8.encode(
+            _bundle(version: '2026.1228.1415.0'),
+          ),
+        }),
+        'msixbundle',
+      );
+
+      expect('${facts?.packageVersion}', '2.0.2196.0');
+      expect(facts?.source, contains('in a bundle versioned 2026.1228.1415.0'));
+    });
+
+    test('a package laid out as makeappx does reads, and damaged refuses', () {
+      final path = '${dir.path}/zip64.msix';
+      final (:bytes, :sizeAt) = _zip64(
+        'AppxManifest.xml',
+        utf8.encode(_package()),
+      );
+      File(path).writeAsBytesSync(bytes);
+      expect('${readPackageIdentity(path, 'msix').version}', '2.0.2196.0');
+
+      // The top byte of a 64-bit size, which makes it negative.
+      bytes[sizeAt + 7] = 0xFF;
+      File(path).writeAsBytesSync(bytes);
+      expect(
+        () => readPackageIdentity(path, 'msix'),
+        _refusal('sizes that run past its own bytes'),
+      );
     });
 
     test('a manifest that starts with a byte order mark reads', () {
@@ -362,6 +446,17 @@ void main() {
           _refusal('manifest 2.0.1 (2196) makes 2.0.2196.0, artifact $found'),
         );
       }
+    });
+
+    test('a version name of four numbers has no default form', () {
+      expect(
+        () => check('2.0.1.0', versionName: '2.0.1.5'),
+        _refusal('none possible: the version name "2.0.1.5"'),
+      );
+      expect(
+        check('2.0.1.0', versionName: '2.0.1-beta.1'),
+        contains('build number taken on trust'),
+      );
     });
 
     test('a refusal says when the manifest has no package version at all', () {

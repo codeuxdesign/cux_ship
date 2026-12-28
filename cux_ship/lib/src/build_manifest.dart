@@ -581,7 +581,7 @@ String _describePackageVersion({
     return 'cross-check: build number and major.minor agree with $source '
         '($found), patch taken on trust';
   }
-  final plain = RegExp(r'^\d+\.\d+\.\d+').stringMatch(versionName);
+  final plain = RegExp(r'^\d+\.\d+\.\d+(?=$|[-+])').stringMatch(versionName);
   if (plain != null && '$found' == '$plain.0') {
     return 'cross-check: version name agrees with $source ($found), which '
         'carries no build number — build number taken on trust. The version '

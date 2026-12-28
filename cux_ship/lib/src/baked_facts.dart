@@ -835,12 +835,19 @@ BakedFacts readApkFacts(String path) {
 }
 
 /// What an `.msix` or `.msixbundle` says about itself.
-BakedFacts readMsixFacts(String path, String format) => BakedFacts(
-  versionName: null,
-  buildNumber: null,
-  source: packageManifestEntry(format),
-  packageVersion: readPackageIdentity(path, format).version,
-);
+BakedFacts readMsixFacts(String path, String format) {
+  final identity = readPackageIdentity(path, format);
+  final entry = packageManifestEntry(format);
+  return BakedFacts(
+    versionName: null,
+    buildNumber: null,
+    // The Store goes by the bundle's own version, so one that differs is said.
+    source: identity.version == identity.applicationVersion
+        ? entry
+        : '$entry, in a bundle versioned ${identity.version}',
+    packageVersion: identity.applicationVersion,
+  );
+}
 
 /// What [artifactPath] says about itself, or null when its format has no
 /// reader.
