@@ -283,6 +283,14 @@ CheckRow _checkOne(
       );
     }
 
+    if (path == 'microsoft.store_api') {
+      return CheckRow(
+        path,
+        CheckState.opaque,
+        'present, never authenticated — `microsoft status` is the test',
+      );
+    }
+
     if (path.startsWith('tokens.') || path.startsWith('ssh_keys.')) {
       final env = credential.fields['env'];
       if (env == null) {

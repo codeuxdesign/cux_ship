@@ -17,7 +17,7 @@ import 'package:pub_semver/pub_semver.dart';
 const _largest = 65535;
 
 /// The `Version` of a package's `Identity`: four numbers, each up to 65535.
-class PackageVersion {
+class PackageVersion implements Comparable<PackageVersion> {
   const PackageVersion(this.major, this.minor, this.build, this.revision);
 
   /// The version of build [buildNumber] of [versionName].
@@ -87,6 +87,23 @@ class PackageVersion {
 
   /// The fourth number, which the Store reserves: 0 in anything submitted.
   final int revision;
+
+  /// Which of two a device is given: the higher one.
+  @override
+  int compareTo(PackageVersion other) {
+    final pairs = [
+      (major, other.major),
+      (minor, other.minor),
+      (build, other.build),
+      (revision, other.revision),
+    ];
+    for (final (mine, theirs) in pairs) {
+      if (mine != theirs) {
+        return mine.compareTo(theirs);
+      }
+    }
+    return 0;
+  }
 
   @override
   bool operator ==(Object other) =>

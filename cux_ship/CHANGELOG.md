@@ -18,6 +18,17 @@ differ, since `makeappx` uses the date when it is given none.
 reserves the fourth number, so without this two builds of one version look the
 same to it. Offline, and it uploads nothing.
 
+**`microsoft status` and `microsoft build-number`** read the Microsoft Store:
+what the public and each package flight can install, what is in certification,
+and why something was turned down. `build-number` prints one number for scripts,
+of the flight configured in `.cux-ship.yaml` under `microsoft: {app-id, flight}`,
+and with `--submitted` also counts a build Microsoft has accepted but not
+published.
+
+**`secrets add microsoft-store`** stores the credential they need, as
+`microsoft.store_api`. `secrets exec` hands over the client secret as a file and
+never as a value.
+
 ### Changed
 
 **`package:archive` 4 is now a direct dependency.** `image` already brought

@@ -1,15 +1,15 @@
 # The Microsoft Store — flights first, everyone second
 
-Status: **decided**, 28 December 2026. Step 1 of §8 is built: the package
-reader, the cross-check and `microsoft package-version`. The rest is not.
+Status: **decided**, 28 December 2026. Steps 1 and 2 of §8 are built: the package
+reader and its cross-check, the credential, and the reads. Nothing uploads yet.
 
 AuthPass is in the Microsoft Store. CI builds its `.msix`, and a person uploads
 it in Partner Center. This proposes `cux_ship microsoft`, so that a build goes
 to a test group by command and to everyone by a second, separate command.
 
 It is written from Microsoft's documentation and the source of Microsoft's own
-CLI. **Nothing was tried against an account.** Where the documentation is silent
-the text says *unmeasured*, and §9 collects those.
+CLI. **Only the reads were tried against an account**, once, on 28 December 2026.
+Where the documentation is silent the text says *unmeasured*, and §9 collects those.
 
 ## The decisions
 
@@ -38,7 +38,8 @@ cux_ship microsoft rollout --to 0.5 | --finalize | --halt               # later
   defaulting to the configured one, and there is no default beyond that.
 - **`status`** prints what is live, what is in certification and what was
   rejected, with Microsoft's reasons and the link to the certification report.
-- **`build-number`** is the counterpart of `play version-code`.
+- **`build-number`** is the counterpart of `play version-code`. It reads the
+  configured flight, or everyone with `--public`.
 - **`submit`** sends a package to everyone. `--rollout 0.1` starts at 10% of
   existing users, with the same flag and the same fraction as Play's.
 
@@ -270,8 +271,8 @@ key is: a build that echoes its environment has already leaked a key once.
 
 - **No seller id.** `msstore` asks for one; the submission API does not use it.
 - The guard that keeps secrets out of cleartext fields recognizes `base64`,
-  `password` and `value`. It has to learn `client_secret`, or it guards nothing
-  here.
+  `password` and `value`. It had to learn `client_secret`, or it would guard
+  nothing here.
 - `secrets check` can only report this credential as `opaque`, since testing it
   needs the network. `microsoft status` is the real test.
 
@@ -280,16 +281,17 @@ key is: a build that echoes its environment has already leaked a key once.
 1. In Partner Center → Account settings → Tenants, link an Entra ID tenant, or
    create one there at no charge.
 2. In User management → Microsoft Entra applications, create an application and
-   give it the **Manager** role. This needs an account that is Manager in Partner
+   give it the **Developer** role. Microsoft documents Manager, which can also
+   change users, roles and tenants. Developer is enough for the reads, and is
+   described as enough to upload and submit; step 3 finds out. This needs an account that is Manager in Partner
    Center and global administrator in the tenant.
 3. Add a key. It is shown once, and **it expires**; the date is on that page.
-4. Create a tester group and a package flight using it. **Do not start a
-   submission for the flight there** (§4).
+4. Create a tester group and a package flight using it. Partner Center opens an
+   empty draft for the flight by itself; leave it alone (§9).
 5. Check that the app does not use mandatory updates.
 6. Put the three values into the secrets file with `cux_ship secrets add`.
 
-**That key reaches every app in the account, not only AuthPass.** It is the role
-Microsoft documents for this API. An alternative without a stored secret exists:
+**That key reaches every app in the account, not only AuthPass.** An alternative without a stored secret exists:
 GitHub's own identity can be exchanged for a token. It would not work from a
 laptop, so it is a later addition and not the start.
 
@@ -385,7 +387,7 @@ Each is one pull request, and each is useful if the next never happens.
 2. **The credential and the reads**: the schema entry, `--only`, `secrets add`
    and `check`; then the client with token, retries and redaction, `status` and
    `build-number`. One step, because a credential nothing reads cannot be tried.
-   The first contact with the account happens here.
+   **Built**, and `status` run against the account.
 3. **`microsoft upload`**: flights, §4's table, the tag, and exit code 7. The
    README's exit-code section uses 7 as its example of a number still free, and
    changes with it.
@@ -406,10 +408,15 @@ Status: **open**.
   has?** Partner Center's own copy function does exactly that, so it should. If
   uploading the same file again is refused, `submit` is the wrong shape and the
   last step stays in Partner Center. Ask this before building step 4.
-- **What does a flight that has never been published look like?** Microsoft's
-  sample gets a pending submission back when it creates a flight, and its CLI
-  cannot upload to one that was started in Partner Center. The first upload may
-  need `--replace-pending`.
+- **Can the API commit the draft that Partner Center opens with a new flight?**
+  That there is one is answered: a flight created there has nothing published and
+  a draft in `PendingCommit`, with no packages and `NoValidPackages` as its
+  error. Microsoft's CLI cannot upload to a submission started in Partner Center,
+  so the first upload may have to delete it, and §4 as written would refuse the
+  first upload to every new flight. Proposed for step 3: a draft with no packages
+  is replaced without `--replace-pending`.
+- **Is the Developer role enough to create and commit a submission?** It is
+  enough to read.
 - **Can a submission in certification be deleted by the API?** Decision 3 does
   not depend on it.
 - **How long does certification of a flight take in practice?** The only figure

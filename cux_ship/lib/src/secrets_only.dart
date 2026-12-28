@@ -50,6 +50,8 @@ Set<String> variablesForCredential({
       };
     case 'android.play_service_account':
       return const {'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_PATH'};
+    case 'microsoft.store_api':
+      return familyVariables['microsoft.store_api']!;
     case 'apple.api_keys':
       // Every key lands in API_PRIVATE_KEYS_DIR; the selected one also fills
       // the singular names. ISSUER_ID only when the key carries one.

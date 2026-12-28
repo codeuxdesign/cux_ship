@@ -48,6 +48,8 @@ cux_ship appstore upload            play upload            release finish
                                                            deps check
                                                            manifest write
                                                            microsoft package-version
+                                                           microsoft status
+                                                           microsoft build-number
 ```
 
 **Run it from a project root and it works out the rest.** The `applicationId`
@@ -517,9 +519,49 @@ The cross-check knows both forms, and says which it found:
 
 Any other version is another build, and is refused. **Changing over is
 one-way**: `2.0.2.0` is lower than `2.0.2196.0`, so nobody who has the newer
-form is offered the older one. Nothing uploads to the Microsoft Store yet;
+form is offered the older one.
+
+### The Microsoft Store — what it holds
+
+Reads only. Nothing uploads there yet;
 [the design](https://github.com/codeuxdesign/cux_ship/blob/main/docs/design/microsoft-store.md)
 says what is planned.
+
+```yaml
+# .cux-ship.yaml
+microsoft:
+  app-id: 9XXXXXXXXXXX     # the Store ID
+  flight: Testers          # the package flight build-number reads
+```
+
+```bash
+cux_ship secrets exec --only microsoft.store_api -- cux_ship microsoft status
+```
+
+```
+==> AuthPass (9XXXXXXXXXXX)
+public
+  live     2.0.1.0 x64 — published (Published)
+  pending  nothing
+flight Testers
+  live     2.0.2196.0 x64 — published (Published)
+  pending  2.0.2201.0 x64 — in certification (Certification)
+```
+
+A *package flight* is a named group of testers. For a submission Microsoft
+turned down, its reasons and the link to the certification report follow.
+
+`microsoft build-number` prints one number, for scripts: the newest build of the
+configured flight, of another with `--flight`, or of everyone with `--public`.
+It answers what can be installed now. **`--submitted` also counts a build that
+Microsoft has accepted and not published yet**, since certification can take
+days. When there is no build it prints nothing and exits 0; a failure to ask
+exits non-zero.
+
+The number is the third one of the package's version, so it is only a build
+number for packages versioned by `microsoft package-version`. **For the older
+`2.0.1.0` it prints the patch, `1`**, since nothing in the version tells the two
+apart; for `2.0.0.0` it prints nothing.
 
 ### Recording which commit an upload came from
 
@@ -1132,12 +1174,13 @@ and from Dart the classes are `PlayUploadEvent` and `AppStoreUploadEvent` in
 
 **No uploader reads a secrets file or knows what a keychain is.** Every
 credential arrives as an environment variable — `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_PATH`
-for Play, and `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` and
-`APPLE_API_PRIVATE_KEY_PATH` for the App Store — so they work unchanged if those
-ever come from Vault, another CI's secret store, or a shell you exported by
-hand.
+for Play, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` and
+`APPLE_API_PRIVATE_KEY_PATH` for the App Store, and `MICROSOFT_STORE_TENANT_ID`,
+`MICROSOFT_STORE_CLIENT_ID` and `MICROSOFT_STORE_CLIENT_SECRET_PATH` for the
+Microsoft Store — so they work unchanged if those ever come from Vault, another
+CI's secret store, or a shell you exported by hand.
 
-Every one of those is a *path*, and that is deliberate: a variable holding a
+Every secret among those is a *path*, and that is deliberate: a variable holding a
 filename is safe to print, and things print environments. See 2.0.0 in the
 changelog for the incident that settled it.
 
@@ -1152,9 +1195,9 @@ cux_ship secrets exec -- cux_ship play upload
 ```
 
 It decrypts `secrets/release.yaml` with [sops](https://getsops.io), puts the
-credentials in the child's environment, and materializes the three that a tool
-can only open as a file — the Android keystore, the App Store Connect `.p8` and
-the distribution certificate — into a private temp directory it removes however
+credentials in the child's environment, and writes the ones that travel as a file
+— the Android keystore, the App Store Connect `.p8`, the distribution
+certificate and the Microsoft Store secret among them — into a private temp directory it removes however
 the run ends, including on Ctrl-C. The child runs with the repository root as
 its working directory.
 
@@ -1301,6 +1344,7 @@ cux_ship secrets add certificate distribution dist.p12 --password-file pw
 cux_ship secrets add profile ios_appstore app.mobileprovision
 cux_ship secrets add api-key upload ~/Downloads/AuthKey_ZHGL57YJVC.p8
 cux_ship secrets add token artifact --env ARTIFACT_TOKEN --value-file tok
+cux_ship secrets add microsoft-store --tenant-id … --client-id … --value-file key
 cux_ship secrets remove token fosshub
 ```
 
@@ -1313,7 +1357,12 @@ the wrong thing inside, which happens because people rename downloads.
 
 The shape is not perfectly uniform, and the exceptions are stated rather than
 discovered: `token` takes no file — its value comes from `--value-file` or
-stdin — and `play-account` takes no name.
+stdin — `play-account` takes no name, and `microsoft-store` takes neither. Its
+three values are on the application's page in Partner Center, under *User
+management → Microsoft Entra applications*, where the application needs a role.
+**Developer** is enough to read, and unlike Manager it cannot change users or
+account settings. The key is shown once and expires on a date given there, which
+nothing here can read.
 
 What it works out so nobody has to type it: the schema path, the base64, the
 JSON quoting, and an api key's `id` and `kind`, read back out of Apple's own

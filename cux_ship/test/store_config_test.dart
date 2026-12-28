@@ -114,6 +114,23 @@ play:
       );
     });
 
+    test('microsoft: names the app and its test group', () {
+      final config = _read('microsoft:\n  app-id: 9ABC\n  flight: Testers\n');
+      expect(config.microsoft!.appId, '9ABC');
+      expect(config.microsoft!.flight, 'Testers');
+      expect(_read('app-dir: app\n').microsoft, isNull);
+    });
+
+    test('microsoft: refuses what it does not understand', () {
+      for (final yaml in [
+        'microsoft:\n  flights: Testers\n',
+        'microsoft: 9ABC\n',
+        'microsoft:\n  app-id: 42\n',
+      ]) {
+        expect(() => _read(yaml), throwsA(isA<ProjectException>()));
+      }
+    });
+
     test('a non-string entry is refused rather than stringified', () {
       expect(
         () => _read('play:\n  locales: [en-US, 42]\n'),
