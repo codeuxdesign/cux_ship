@@ -1,6 +1,7 @@
 # The Microsoft Store — flights first, everyone second
 
-Status: **proposed**, 28 December 2026. Nothing here is built.
+Status: **decided**, 28 December 2026. Step 1 of §8 is built: the package
+reader, the cross-check and `microsoft package-version`. The rest is not.
 
 AuthPass is in the Microsoft Store. CI builds its `.msix`, and a person uploads
 it in Partner Center. This proposes `cux_ship microsoft`, so that a build goes
@@ -10,9 +11,11 @@ It is written from Microsoft's documentation and the source of Microsoft's own
 CLI. **Nothing was tried against an account.** Where the documentation is silent
 the text says *unmeasured*, and §9 collects those.
 
-## Decisions wanted
+## The decisions
 
-| | Question | Recommendation | |
+Herbert accepted all five on 28 December 2026.
+
+| | Question | Decided | |
 |---|---|---|---|
 | **1** | What is the package version of a build? | `major.minor.<build number>.0`, so 2.0.1 build 2196 is `2.0.2196.0` | §3 |
 | **2** | What is the public command called? | `microsoft submit`, taking the file again. Not `promote` | §1 |
@@ -51,8 +54,16 @@ equivalent, so the file has to be sent again. A command called `promote` that
 uploads a file would break the promise the word makes for the other stores.
 
 The API reports a package's version and not its digest, so `submit` cannot prove
-that its file is the one testers ran. What it can do is verify the file against
-its manifest, and show in the confirmation which version the flight holds.
+that its file is the one testers ran. It verifies the file against its manifest,
+and **refuses unless the flight holds that same version**, with `--untested` to
+say otherwise. A line in the confirmation would not be enough: under `--yes`
+nobody reads it.
+
+A rebuild of the same commit under the same number still passes. The `sha256` in
+the `uploaded/` tag cannot close that, because one tag serves every store and
+names the bytes of whichever uploaded first, which may be the Android bundle
+(`upload-record-scope.md`). What closes it in practice is submitting the file and
+manifest CI uploaded, not a fresh build.
 
 Two values have to be declared, because nothing in a Flutter project carries
 them:
@@ -88,9 +99,15 @@ One flight upload is these calls, all below
 `submit` is the same without `/flights/{id}`. What the pages make easy to miss:
 
 - **The upload URL is itself a credential.** It is a signed address (SAS) that
-  allows writing without a token, so it must never be printed, and HTTP errors
-  that quote their address have to be redacted. Microsoft's CLI also rewrites a
-  literal `+` in it to `%2B`.
+  allows writing without a token, so it must never be printed. It is in every
+  submission the API returns, not only in HTTP errors that quote their address,
+  so the client takes it out of the document as it arrives and nothing that
+  prints ever holds it. Microsoft's CLI also rewrites a literal `+` in it to
+  `%2B`.
+- **Creating and committing are not safe to repeat.** After a lost response the
+  submission is read again before anything is retried. The token may also expire
+  during a slow upload, so a 401 fetches a new one once, and the poll in row 7
+  has a deadline.
 - **Send it in 4 MiB blocks.** The documented URL carries storage version
   2014-02-14, which caps a single write at 64 MiB. Blocks work under every
   version, and give real progress for `--json`.
@@ -117,16 +134,22 @@ The API answers 409 for an app that uses mandatory updates, and that is reported
 as what it is. The CLI's limit to free products is not one we inherit, but only a
 free app will have been tried.
 
-The ZIP needs `package:archive`, which `image` already brings in, so it adds
-nothing to a consumer's lockfile.
+The ZIP needs `package:archive`, which the reader in §3 already uses.
 
 ## 3. Reading the package, and its version
 
-`baked_facts.dart` trusts `msix` today because it has no reader. The new one
-reads the `Identity` element: name, publisher, version and architecture. In an
-`.msix` that is `AppxManifest.xml`; in an `.msixbundle` it is
+`baked_facts.dart` trusted `msix` because it had no reader. The new one reads the
+`Identity` element: name, publisher, version and architecture. In an `.msix` that
+is `AppxManifest.xml`; in an `.msixbundle` it is
 `AppxMetadata/AppxBundleManifest.xml`, which lists each inner package with its
-own architecture. It uses `unzip` and `package:xml`, as the `.pkg` reader does.
+own architecture. An inner application of another version than its bundle is
+refused.
+
+It uses `package:archive` and not `unzip`, which the `.aab`, `.apk` and `.ipa`
+readers spawn. This format is built on Windows, where `unzip` is not part of the
+system, and a reader that cannot run refuses: spawning would have broken
+`manifest write` on the machine that builds the package. `image` already brings
+`archive` in, so a consumer's lockfile gains nothing.
 
 **What Microsoft requires of a version:**
 
@@ -173,8 +196,8 @@ above what that audience already has. Only some of these are the Store's own
 refusals. The last is ours, since the Store would take the package and testers
 would see nothing.
 
-**A build the flight already holds is success, not an error**, as on the other
-stores: re-running a job must be safe. This is only sound because the version
+**A build the flight already holds is success, not an error**, as `play upload`
+has it: re-running a job must be safe. This is only sound because the version
 carries the build number.
 
 ## 4. A submission already under way
@@ -186,9 +209,14 @@ days**, so a team that pushes often will meet its own previous build.
 | What is pending | `upload` and `submit` |
 |---|---|
 | nothing | create one |
-| this same build | report it and exit 0 |
+| this same build, accepted: `PreProcessing` or later | report it and exit 0 |
+| this same build, in `CommitStarted` | go on polling it |
 | another build, in certification or publishing | refuse, exit **7** |
-| a draft nobody committed, or a failed one | refuse and describe it; `--replace-pending` deletes it |
+| a draft nobody committed, or a failed one, **whatever build it names** | refuse and describe it, exit 1; `--replace-pending` deletes it |
+
+**The state is asked before the build.** A run killed between adding its package
+and committing leaves a draft that names this very build. Matching on the build
+first would report success for a package nobody was ever sent.
 
 **Decision 3: refuse, with exit code 7.** A CI job can then treat "the Store is
 busy" as a skipped upload and still fail on everything else. The cost is that the
@@ -196,9 +224,20 @@ skipped build never reaches testers; the next push does. The alternative, always
 replacing, risks never finishing a certification on a busy branch. Whether the
 API would allow deleting a submission in review is unmeasured in any case.
 
+Skipping is for ordinary pushes. **A release has to fail on 7**: the train's
+`internal` row waits for exactly the release's build, so a skipped one would
+stay `pending` for good.
+
 A run that fails before its commit deletes the draft it created. It never deletes
 one it did not create unless told to, because that may be somebody's work in
 Partner Center.
+
+**A canceled CI job cannot clean up after itself**, and its draft then stops every
+later upload until a person passes `--replace-pending`. Passing that flag always
+is not the way out, since a second run would delete the first one's draft in the
+middle of its upload. The workflow needs a `concurrency` group without
+`cancel-in-progress`, and the refusal names the draft's version, so whoever reads
+it can tell a leftover from somebody's work.
 
 Two more rules of Microsoft's that the errors should explain:
 
@@ -266,7 +305,10 @@ ordinary (`upload-record-scope.md`).
 **One difference in order.** The other stores write the tag before any contact.
 Here the reads come first and the tag is written immediately before the first
 write. "The Store is busy" will be common, and it would otherwise leave a tag for
-an upload that was never attempted.
+an upload that was never attempted. Neither half works in `runner.dart` as it
+stands: `uploadRecordFor` answers only for a command named `upload`, and the
+record is written before the store's command starts. So the name check widens to
+`submit`, and the command is handed a callback to record with.
 
 **Events.** `upload --json` streams a new kind, `microsoft.upload`, with the
 states `documents.dart` already has. Blocks give it byte progress, like Play. It
@@ -281,8 +323,13 @@ closed list of states with Microsoft's own word beside it, as
 microsoft:
   read: "tool/ship.sh microsoft build-number --submitted"
   internal: {kind: wait}
-  production: {kind: ship, command: "microsoft submit"}
+  production: {kind: run, command: "tool/submit-microsoft.sh {version} {build}"}
 ```
+
+`production` is a script and not `kind: ship`, because `submit` needs the file
+and a train step can name only `version`, `build`, `destination` and `stage`. The
+`.msix` is on AuthPass's artifact server, so the script fetches it with its
+manifest and then calls `submit --manifest`.
 
 **Decision 4: count a build once it is accepted.** Without `--submitted`,
 `build-number` prints what testers can install. `internal` waits an hour by
@@ -330,17 +377,22 @@ even when the public version is newer. The flight has to keep receiving builds.
 Each is one pull request, and each is useful if the next never happens.
 
 1. **The reader and the version**: `.msix` and `.msixbundle` in `baked_facts`,
-   the cross-check, `microsoft package-version`. Offline.
-2. **The credential**: the schema entry, `--only`, `secrets add`, `secrets check`.
-3. **The client and the reads**: token, retries, redaction, `status`,
-   `build-number`. The first contact with the account happens here.
-4. **`microsoft upload`**: flights, §4's table, exit code 7, the tag.
-5. **`microsoft submit`**, with *What's new*, the price guard and `--rollout`.
-6. **`microsoft rollout`**: change, finalize, halt.
-7. **`--json`** for `status` and `upload`.
+   the cross-check, `microsoft package-version`. Offline. **Built.**
+2. **The credential and the reads**: the schema entry, `--only`, `secrets add`
+   and `check`; then the client with token, retries and redaction, `status` and
+   `build-number`. One step, because a credential nothing reads cannot be tried.
+   The first contact with the account happens here.
+3. **`microsoft upload`**: flights, §4's table, the tag, and exit code 7. The
+   README's exit-code section uses 7 as its example of a number still free, and
+   changes with it.
+4. **`microsoft submit`**, with *What's new* and the price guard.
+5. **Rollouts**: `submit --rollout` together with `microsoft rollout`. Not
+   earlier, because a rollout nobody can finalize blocks the next release.
+6. **`--json`** for `status` and `upload`.
 
-AuthPass changes in its own repository: the package version after 1, the upload
-job after 4, the train's row after 5.
+AuthPass changes in its own repository: the package version and the upload job
+after 3, the train's row after 4. The version waits for 3 because it is the
+one-way part, and §7's fifth check is what shows that it works.
 
 ## 9. Open: what only an account can answer
 
@@ -349,7 +401,7 @@ Status: **open**.
 - **Can a public submission carry a package with the version the flight already
   has?** Partner Center's own copy function does exactly that, so it should. If
   uploading the same file again is refused, `submit` is the wrong shape and the
-  last step stays in Partner Center. Ask this before building step 5.
+  last step stays in Partner Center. Ask this before building step 4.
 - **What does a flight that has never been published look like?** Microsoft's
   sample gets a pending submission back when it creates a flight, and its CLI
   cannot upload to one that was started in Partner Center. The first upload may
