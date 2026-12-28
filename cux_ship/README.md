@@ -525,8 +525,7 @@ form is offered the older one.
 
 Reads only. Nothing uploads there yet;
 [the design](https://github.com/codeuxdesign/cux_ship/blob/main/docs/design/microsoft-store.md)
-says what is planned. **It follows Microsoft's documentation and has not been
-run against an account.**
+says what is planned.
 
 ```yaml
 # .cux-ship.yaml
@@ -1355,8 +1354,9 @@ The shape is not perfectly uniform, and the exceptions are stated rather than
 discovered: `token` takes no file — its value comes from `--value-file` or
 stdin — `play-account` takes no name, and `microsoft-store` takes neither. Its
 three values are on the application's page in Partner Center, under *User
-management → Microsoft Entra applications*, where the application needs the
-**Manager** role. The key is shown once and expires on a date given there, which
+management → Microsoft Entra applications*, where the application needs a role.
+**Developer** is enough to read, and unlike Manager it cannot change users or
+account settings. The key is shown once and expires on a date given there, which
 nothing here can read.
 
 What it works out so nobody has to type it: the schema path, the base64, the

@@ -102,16 +102,17 @@ class StoreSubmission {
         ],
       ],
       rolloutPercentage: percentage is num ? percentage : null,
-      problems: [
+      // A set, because Microsoft repeats itself.
+      problems: {
         for (final kind in ['errors', 'warnings']) ...[
           for (final problem in list(
             details is Map ? details[kind] : null,
           )) ...[
             '${kind == 'errors' ? 'error' : 'warning'} '
-                '${problem['code']}: ${problem['details']}',
+                '${problem['code']}: ${_said(problem['details'])}',
           ],
         ],
-      ],
+      }.toList(),
       reports: [
         for (final report in list(
           details is Map ? details['certificationReports'] : null,
@@ -119,6 +120,11 @@ class StoreSubmission {
       ],
     );
   }
+
+  /// A message without the dash Microsoft ends it with when it has nothing to
+  /// add: `Validation error: NoValidPackages - `.
+  static String _said(Object? details) =>
+      '$details'.replaceFirst(RegExp(r'\s+-\s*$'), '');
 
   final String id;
 

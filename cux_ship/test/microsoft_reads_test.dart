@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Reading the Microsoft Store, against a server that behaves as Microsoft
-// documents. **No account was involved**, so what these prove is that the
-// documentation was followed, not that it is right.
+// documents. `microsoft status` was run once against a real account, on 28
+// December 2026, and the answer for a new flight below is taken from it. The
+// rest follows the documentation, which nothing has confirmed.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -259,7 +260,7 @@ void main() {
         client.app(_appId).whenComplete(() {
           expect(store.requests.where((r) => r.startsWith('GET')).length, 2);
         }),
-        _refusal('needs the Manager role'),
+        _refusal('needs a role in Partner Center'),
       );
     });
 
@@ -449,6 +450,38 @@ void main() {
         );
       },
     );
+
+    // Partner Center opens this draft by itself when a flight is created there.
+    test('a new flight holds an empty draft, told without repeats', () async {
+      const empty = {
+        'code': 'InvalidParameterValue',
+        'details': 'Validation error: NoValidPackages - ',
+      };
+      store
+        ..flight('f1', 'Testers', pending: '1')
+        ..submission(
+          '1',
+          at: 'f1',
+          status: 'PendingCommit',
+          details: {
+            'errors': [empty, empty],
+          },
+        );
+
+      final result = await run(MicrosoftRead.status, []);
+
+      expect(
+        result.out,
+        endsWith(
+          'flight Testers\n'
+          '  live     nothing yet\n'
+          '  pending  no packages — a draft nobody committed (PendingCommit)\n'
+          '           error InvalidParameterValue: Validation error: '
+          'NoValidPackages\n',
+        ),
+      );
+      expect((await buildNumber(['--submitted'])).out, isEmpty);
+    });
 
     test('an app without flights is not an error', () async {
       final result = await run(MicrosoftRead.status, []);

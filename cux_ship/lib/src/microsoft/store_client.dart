@@ -287,8 +287,9 @@ class SubmissionApiClient implements MicrosoftStoreClient {
     return switch (response.statusCode) {
       401 || 403 =>
         'the Microsoft Store refused access (${response.statusCode})$detail\n'
-            '  The application needs the Manager role in Partner Center, under '
-            'User management.',
+            '  The application needs a role in Partner Center, under User '
+            'management. Developer is enough to read; Microsoft documents '
+            'Manager.',
       404 =>
         'the Microsoft Store does not know this (404)$detail\n'
             '  Check microsoft.app-id, and that it is in the account the '

@@ -23,8 +23,7 @@ what the public and each package flight can install, what is in certification,
 and why something was turned down. `build-number` prints one number for scripts,
 of the flight configured in `.cux-ship.yaml` under `microsoft: {app-id, flight}`,
 and with `--submitted` also counts a build Microsoft has accepted but not
-published. Written from Microsoft's documentation and not yet run against an
-account.
+published.
 
 **`secrets add microsoft-store`** stores the credential they need, as
 `microsoft.store_api`. `secrets exec` hands over the client secret as a file and
