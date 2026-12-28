@@ -3,7 +3,8 @@
 // Uploading to a package flight, against a server that behaves as Microsoft
 // documents: one pending submission at a time, a draft that is a copy of what
 // was published last, and a commit that fails when the zip lacks a file the
-// submission lists. No upload has been made to a real account yet.
+// submission lists. That a flight goes with its first draft, and what a draft
+// made in Partner Center answers, was seen on a real account.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -43,6 +44,10 @@ class _FakeStore {
   /// The one flight, and its submissions.
   _Json? published;
   _Json? pending;
+
+  /// Whether [pending] comes without an upload address, as one made in Partner
+  /// Center does.
+  bool withoutAddress = false;
   var _made = 0;
 
   /// What the commit moves through, one step for each time it is asked.
@@ -167,21 +172,23 @@ class _FakeStore {
         200,
         {
           'value': [
-            {
-              'flightId': 'f1',
-              'friendlyName': 'Testers',
-              if (published != null) ...{
-                'lastPublishedFlightSubmission': {'id': published!['id']},
+            if (_hasFlight) ...[
+              {
+                'flightId': 'f1',
+                'friendlyName': 'Testers',
+                if (published != null) ...{
+                  'lastPublishedFlightSubmission': {'id': published!['id']},
+                },
+                if (pending != null) ...{
+                  'pendingFlightSubmission': {'id': pending!['id']},
+                },
               },
-              if (pending != null) ...{
-                'pendingFlightSubmission': {'id': pending!['id']},
-              },
-            },
+            ],
           ],
         },
       );
     }
-    if (path == submissions && what == 'create') {
+    if (path == submissions && what == 'create' && _hasFlight) {
       if (pending != null) {
         return (409, {'message': 'one is pending already'});
       }
@@ -192,6 +199,11 @@ class _FakeStore {
     for (final one in [?published, ?pending]) {
       final address = '$submissions/${one['id']}';
       if (path == address) {
+        if (request.method != 'GET' &&
+            withoutAddress &&
+            one['status'] == 'PendingCommit') {
+          return (400, {'message': 'not created through the API'});
+        }
         switch (request.method) {
           case 'GET':
             return (200, _withAddress(one));
@@ -236,9 +248,14 @@ class _FakeStore {
     return (404, {'message': 'nothing at $path'});
   }
 
+  /// A flight exists as long as it has a submission.
+  bool get _hasFlight => published != null || pending != null;
+
   _Json _withAddress(_Json submission) => {
     ...submission,
-    'fileUploadUrl': '$host/blob?sv=2014-02-14&sig=$_signature&sp=rwl',
+    if (!withoutAddress || submission != pending) ...{
+      'fileUploadUrl': '$host/blob?sv=2014-02-14&sig=$_signature&sp=rwl',
+    },
   };
 
   bool _zipHasEverything(_Json submission) {
@@ -329,6 +346,8 @@ void main() {
 
   setUp(() async {
     store = await _FakeStore.start();
+    // A flight that published something once, and has nothing now.
+    store.published = store.submission('live', 'Published', []);
     client = SubmissionApiClient(
       const MicrosoftStoreCredentials(
         tenantId: 't',
@@ -623,7 +642,7 @@ void main() {
       expect((await upload(args: ['--replace-pending'])).code, 0);
     });
 
-    test('the empty draft of a new flight needs no flag', () async {
+    test('an empty draft needs no flag', () async {
       await pendingIs('PendingCommit', []);
 
       final result = await upload();
@@ -720,6 +739,119 @@ void main() {
       ]);
 
       expect((await upload()).code, 0);
+    });
+  });
+
+  group('a flight that never published anything', () {
+    setUp(() {
+      store
+        ..published = null
+        ..pending = store.submission('first', 'PendingCommit', []);
+    });
+
+    test('has its first draft filled in, and not deleted', () async {
+      expect(
+        (await upload(args: ['--dry-run'])).out,
+        contains('fills in the first submission: no packages'),
+      );
+      store.writes.clear();
+
+      final result = await upload();
+
+      expect(result.err, isEmpty);
+      expect(result.code, 0);
+      expect(store.writes.where((w) => w != 'block'), [
+        'confirm',
+        'record',
+        'update',
+        'blocklist',
+        'commit',
+      ]);
+      expect(store.pending!['id'], 'first');
+      expect(sentPackages().single['fileName'], _storeName);
+    });
+
+    test('keeps nothing of a leftover', () async {
+      for (final state in ['PendingCommit', 'CommitFailed']) {
+        store
+          ..writes.clear()
+          ..pending = store.submission('first', state, [
+            _package('2.0.2100.0', fileStatus: 'PendingUpload'),
+            _package('2.0.2101.0', architecture: 'arm64'),
+          ]);
+        expect((await upload()).code, 1);
+        expect(store.writes, isEmpty);
+
+        await upload(args: ['--replace-pending']);
+
+        expect(store.writes, isNot(contains('delete first')));
+        expect(
+          [
+            for (final o in sentPackages()) ...[
+              (o['version'], o['fileStatus']),
+            ],
+          ],
+          [('2.0.2101.0', 'PendingDelete'), (null, 'PendingUpload')],
+          reason: state,
+        );
+      }
+    });
+
+    test('keeps its draft when the upload fails', () async {
+      for (final what in ['update', 'block', 'commit']) {
+        store
+          ..writes.clear()
+          ..failOnce(what, 400);
+
+        final result = await upload(args: ['--replace-pending']);
+
+        expect(result.code, 1, reason: what);
+        expect(result.err, contains('kept the draft'));
+        expect(result.err, contains('400'));
+        expect(store.writes, isNot(contains('delete first')));
+      }
+      expect((await upload(args: ['--replace-pending'])).code, 0);
+    });
+
+    test('cannot be sent to when Partner Center made it', () async {
+      store.withoutAddress = true;
+
+      for (final args in [
+        <String>[],
+        ['--dry-run'],
+      ]) {
+        final result = await upload(args: args);
+
+        expect(result.code, 1);
+        expect(result.err, contains('was made in Partner Center'));
+        expect(result.err, contains('deletes the flight with it'));
+      }
+      expect(store.writes, isEmpty);
+    });
+  });
+
+  group('without an upload address', () {
+    test('a draft has to be deleted in Partner Center', () async {
+      store
+        ..withoutAddress = true
+        ..pending = store.submission('old', 'PendingCommit', []);
+
+      final result = await upload();
+
+      expect(result.code, 1);
+      expect(result.err, contains('Delete it there'));
+      expect(result.err, isNot(contains('the flight with it')));
+      expect(store.writes, isEmpty);
+    });
+
+    test('a failed submission is still Microsoft\'s to judge', () async {
+      store
+        ..withoutAddress = true
+        ..pending = store.submission('old', 'CommitFailed', []);
+
+      await upload(args: ['--replace-pending']);
+
+      expect(store.writes, contains('delete old'));
     });
   });
 

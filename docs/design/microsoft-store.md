@@ -218,14 +218,24 @@ days**, so a team that pushes often will meet its own previous build.
 | this same build, accepted: `PreProcessing` or later | report it and exit 0 |
 | this same build, in `CommitStarted` | go on polling it |
 | another build, in certification or publishing | refuse, exit **7** |
-| a draft nobody committed, or a failed one, **whatever build it names** | refuse and describe it, exit 1; `--replace-pending` deletes it |
-| a draft that lists no package at all | delete it and create one |
+| a draft nobody committed, or a failed one, **whatever build it names** | refuse and describe it, exit 1; `--replace-pending` replaces it |
+| a draft that lists no package at all | replace it |
+| a draft made in Partner Center | refuse and say what to do there, exit 1, whatever the flags |
 | a state this tool does not know | refuse and describe it, exit 1, whatever the flags |
 
-**The empty draft is the one Partner Center opens with every new flight.** The
-API cannot upload to a submission made there, and Microsoft's CLI tells its user
-to delete it. There is no package in it to lose, and refusing would stop the
-first upload to every flight.
+**Replacing means deleting it and creating one, except on a flight that has never
+published anything.** Such a flight exists only as long as its first submission.
+Deleting that one deletes the flight, through the API as in Partner Center, and
+the create that follows is answered 404. So there the submission is filled in:
+its packages are dropped and the new one is added. For the same reason a run that
+fails there keeps the draft.
+
+**Every new flight comes with an empty draft, and who made the flight decides
+whether it can be used.** The API may neither change nor delete a submission made
+in Partner Center (400), and one made there has no `fileUploadUrl`, which is how
+it is recognized before anything is recorded. With a flight made there, the first
+package has to be submitted there too. With one made by the API
+(`POST /flights`), the first upload can come from here.
 
 **"This same build" is asked without the fourth number**, which the Store may
 change. A package whose version Microsoft has not read yet is recognized by its
@@ -250,7 +260,8 @@ Skipping is for ordinary pushes. **A release has to fail on 7**: the train's
 `internal` row waits for exactly the release's build, so a skipped one would
 stay `pending` for good.
 
-A run that fails before its commit deletes the draft it created. It never deletes
+A run that fails before its commit deletes the draft it created, except on a new
+flight as above. It never deletes
 one it did not create unless told to, because that may be somebody's work in
 Partner Center.
 
@@ -303,8 +314,8 @@ key is: a build that echoes its environment has already leaked a key once.
    described as enough to upload and submit; step 3 finds out. This needs an account that is Manager in Partner
    Center and global administrator in the tenant.
 3. Add a key. It is shown once, and **it expires**; the date is on that page.
-4. Create a tester group and a package flight using it. Partner Center opens an
-   empty draft for the flight by itself; leave it alone (§9).
+4. Create a tester group and a package flight using it. A flight made in Partner
+   Center needs its first package submitted there (§4).
 5. Check that the app does not use mandatory updates.
 6. Put the three values into the secrets file with `cux_ship secrets add`.
 
@@ -425,12 +436,8 @@ Status: **open**.
   has?** Partner Center's own copy function does exactly that, so it should. If
   uploading the same file again is refused, `submit` is the wrong shape and the
   last step stays in Partner Center. Ask this before building step 4.
-- **Can the API commit the draft that Partner Center opens with a new flight?**
-  That there is one is answered: a flight created there has nothing published and
-  a draft in `PendingCommit`, with no packages and `NoValidPackages` as its
-  error. Microsoft's CLI cannot upload to a submission started in Partner Center,
-  so §4 deletes it and creates another. Whether the API allows both on a flight
-  that never published anything is what the first upload shows.
+- **Can a first submission that failed be filled in again?** §4 tries it with
+  `--replace-pending`, since deleting it would delete the flight.
 - **What does the API call the architecture of a bundle?** Undocumented, so a
   bundle always replaces a bundle.
 - **Is the Developer role enough to create and commit a submission?** It is

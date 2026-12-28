@@ -590,16 +590,22 @@ A flight takes one submission at a time, so what it is busy with decides:
 | this build, published or accepted | exits 0 |
 | this build, still being committed | waits for it |
 | another build, in certification or on its way | exits **7**, and leaves it alone |
-| a draft or a failed submission | exits 1. `--replace-pending` deletes it |
-| the empty draft Partner Center opens with a new flight | replaces it |
+| a draft or a failed submission | exits 1. `--replace-pending` replaces it |
+| an empty draft, as every new flight has | replaces it |
+| a draft made in Partner Center | exits 1, and says what to do there |
+
+**For a flight made in Partner Center, submit the first package there.** Microsoft
+lets the API neither fill in nor delete a draft made there, and deleting the
+draft of a flight that has never published anything deletes the flight. Every
+package after the first can be uploaded from here.
 
 **Exit 7 is for a job to skip on, and only for ordinary pushes.** The next push
 brings a newer build. A release that skips has not reached anybody.
 
-A run that fails before Microsoft has the package deletes the draft it made. One
-that is killed cannot, and its draft is then in the way of the next, as is a
-submission Microsoft turned down. So run it in a CI job that is not
-canceled by the next push (a `concurrency` group without `cancel-in-progress`),
+A run that fails before Microsoft has the package deletes the draft it made,
+unless the flight would go with it. One that is killed cannot, and its draft is
+then in the way of the next, as is a submission Microsoft turned down. So run it
+in a CI job that is not canceled by the next push (a `concurrency` group without `cancel-in-progress`),
 and look at `microsoft status` before passing `--replace-pending`: the draft may
 be somebody's work in Partner Center.
 
