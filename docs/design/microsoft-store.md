@@ -1,15 +1,17 @@
 # The Microsoft Store — flights first, everyone second
 
-Status: **decided**, 28 December 2026. Steps 1 to 3 of §8 are built: the package
-reader and its cross-check, the credential, the reads, and the upload to a
-flight. No upload has been made to an account yet.
+Status: **decided**, 28 December 2026. Steps 1 to 4 of §8 are built: the package
+reader and its cross-check, the credential, the reads, the upload to a flight,
+and `submit`. One package was uploaded to a flight and published to it. Nothing
+has been submitted to the public yet.
 
 AuthPass is in the Microsoft Store. CI builds its `.msix`, and a person uploads
 it in Partner Center. This proposes `cux_ship microsoft`, so that a build goes
 to a test group by command and to everyone by a second, separate command.
 
 It is written from Microsoft's documentation and the source of Microsoft's own
-CLI. **Only the reads were tried against an account**, once, on 28 December 2026.
+CLI. **The reads, one upload to a flight and a dry run of `submit` were tried
+against an account**, on 28 December 2026.
 Where the documentation is silent the text says *unmeasured*, and §9 collects those.
 
 ## The decisions
@@ -60,6 +62,10 @@ that its file is the one testers ran. It verifies the file against its manifest,
 and **refuses unless the flight holds that same version**, with `--untested` to
 say otherwise. A line in the confirmation would not be enough: under `--yes`
 nobody reads it.
+
+A flight names only what it holds now, so a tested build that a newer one has
+replaced is refused too. Then `--untested` is the way, and says more than it
+means.
 
 A rebuild of the same commit under the same number still passes. The `sha256` in
 the `uploaded/` tag cannot close that, because one tag serves every store and
@@ -130,7 +136,11 @@ One flight upload is these calls, all below
 `submit` also writes *What's new* from the changelog, for each language the
 listing already has (the limit is 1500 characters). Otherwise the copied draft
 would republish the previous release's text. The rest of the listing is out of
-scope.
+scope. Microsoft writes the languages in lower case, so `CHANGELOG.de-DE.md` is
+matched to `de-de` without regard to it.
+
+**The first public submission is made in Partner Center.** There is nothing to
+copy the listing, the price and the age ratings from, so `submit` refuses.
 
 The API answers 409 for an app that uses mandatory updates, and that is reported
 as what it is. The CLI's limit to free products is not one we inherit, but only a
@@ -244,7 +254,7 @@ is unmeasured. A submission about to be deleted is read once more after the
 confirmation, and one that changed by then is left alone.
 
 What is *published* is asked first: this same build exits 0, and a higher one
-for the same processor is a refusal, since no tester would be offered the lower.
+for the same processor is a refusal, since nobody would be offered the lower.
 
 **The state is asked before the build.** A run killed between adding its package
 and committing leaves a draft that names this very build. Matching on the build
@@ -339,10 +349,8 @@ ordinary (`upload-record-scope.md`).
 **One difference in order.** The other stores write the tag before any contact.
 Here the reads come first and the tag is written immediately before the first
 write. "The Store is busy" will be common, and it would otherwise leave a tag for
-an upload that was never attempted. Neither half works in `runner.dart` as it
-stands: `uploadRecordFor` answers only for a command named `upload`, and the
-record is written before the store's command starts. So the name check widens to
-`submit`, and the command is handed a callback to record with.
+an upload that was never attempted. So `uploadRecordFor` answers for `submit` as
+well as `upload`, and the command is handed a callback to record with.
 
 **Events.** `upload --json` streams a new kind, `microsoft.upload`, with the
 states `documents.dart` already has. Blocks give it byte progress, like Play. It
@@ -417,9 +425,9 @@ Each is one pull request, and each is useful if the next never happens.
    `build-number`. One step, because a credential nothing reads cannot be tried.
    **Built**, and `status` run against the account.
 3. **`microsoft upload`**: flights, §4's table, the tag, and exit code 7.
-   **Built**, and the first package was accepted on 2026-12-28. The name check of §6 widens
-   to `submit` with step 4.
-4. **`microsoft submit`**, with *What's new* and the price guard.
+   **Built**, and the first package was accepted on 2026-12-28.
+4. **`microsoft submit`**, with *What's new* and the price guard. **Built**, and
+   a dry run against the account works. §7 says what comes before a real one.
 5. **Rollouts**: `submit --rollout` together with `microsoft rollout`. Not
    earlier, because a rollout nobody can finalize blocks the next release.
 6. **`--json`** for `status` and `upload`.
@@ -432,18 +440,21 @@ one-way part, and §7's fifth check is what shows that it works.
 
 Status: **open**.
 
-- **Can a public submission carry a package with the version the flight already
-  has?** Partner Center's own copy function does exactly that, so it should. If
-  uploading the same file again is refused, `submit` is the wrong shape and the
-  last step stays in Partner Center. Ask this before building step 4.
+- **Does the API take a file again that a flight already has?** Partner Center
+  does: on 2026-12-28 the very file that was live in a flight was uploaded to a
+  public draft and came out as validated, and the draft was deleted unsent. So
+  `submit` has the right shape. The API reads a package only after the commit, so
+  the first public release is what shows it there. The one refusal seen is of the
+  same package twice in one submission.
 - **Can a first submission that failed be filled in again?** §4 tries it with
   `--replace-pending`, since deleting it would delete the flight.
 - **What does the API call the architecture of a bundle?** Undocumented, so a
   bundle always replaces a bundle.
 - **Can a submission in certification be deleted by the API?** Decision 3 does
   not depend on it.
-- **How long does certification of a flight take in practice?** The only figure
-  is "up to three business days".
+- **How long does certification of a flight take in practice?** The documented
+  figure is "up to three business days". The first build took two hours at most.
+- **Is the Developer role enough to submit to the public?** It is for a flight.
 
 ## Sources
 

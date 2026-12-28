@@ -51,6 +51,7 @@ cux_ship appstore upload            play upload            release finish
                                                            microsoft status
                                                            microsoft build-number
                                                            microsoft upload
+                                                           microsoft submit
 ```
 
 **Run it from a project root and it works out the rest.** The `applicationId`
@@ -609,6 +610,34 @@ in a CI job that is not canceled by the next push (a `concurrency` group without
 and look at `microsoft status` before passing `--replace-pending`: the draft may
 be somebody's work in Partner Center.
 
+### The Microsoft Store — submitting to everyone
+
+```bash
+cux_ship secrets exec --only microsoft.store_api -- \
+  cux_ship microsoft submit --manifest dist/app.msix.manifest.json
+```
+
+It sends the package again, this time to the public, and ends when Microsoft has
+accepted it. After certification it goes out by itself. What may be in the way,
+the exit codes and `--dry-run` are those of `microsoft upload`. **Send the file
+and manifest the testers' build came from**, not a fresh build: the Store names
+a package's version and not its digest, so the two cannot be told apart.
+
+**It refuses a build the testers of the flight do not have.** The Store only
+says what they have now, so a build they had before a newer one is refused as
+well. `--untested` sends it anyway, and then needs no flight.
+
+***What's new* comes from `CHANGELOG.md`**, or another file with `--changelog`,
+in every language the listing has. An entry marked `[windows]` is for this Store,
+`CHANGELOG.de-DE.md` is the translation for `de-de`, and the Store allows 1500
+characters. `cux_ship verify` checks that ahead of time when `.cux-ship.yaml` has
+a `microsoft:` block. The rest of the listing stays as it is.
+
+**It stops when the price could be lost.** A submission replaces the whole
+document, price included. For an app priced per market Microsoft reports a price
+it does not take back, and one sent without a price becomes free. Submit such an
+app in Partner Center, and the very first submission of any app too.
+
 ### Recording which commit an upload came from
 
 Off unless a repository asks for it:
@@ -876,7 +905,7 @@ means two things:
 | **4** | previews still ingesting | `appstore wait-previews` reached its deadline |
 | **5** | no such version | Apple holds no version by the name that was asked for |
 | **6** | not on the storefront | the public App Store holds no such app — `storefront released` |
-| **7** | the Store is busy | the Microsoft flight still has another build in certification — `microsoft upload` |
+| **7** | the Store is busy | the Microsoft Store still has another build in certification — `microsoft upload`, `microsoft submit` |
 | **64** | the parser refused | an unknown option, a missing value, an unknown command |
 | **255** | a crash | an exception nothing named — the stack trace is the report |
 
