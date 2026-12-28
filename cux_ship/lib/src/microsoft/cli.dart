@@ -158,7 +158,8 @@ Future<int> runMicrosoftRead(
         final submitted = args.flag('submitted');
         final version = audience.newest(submitted: submitted);
         // Nothing on stdout, and exit 0, is how a read says "no build". A build
-        // number is at least 1, so a 0 is a version made without one.
+        // number is at least 1, so a 0 is a version made without one. The older
+        // `2.0.1.0` cannot be told from build 1, and is printed as that.
         if (version == null) {
           err.writeln(
             '==> ${audience.name} holds no build'

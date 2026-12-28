@@ -42,8 +42,12 @@ class _FakeStore {
   /// Answers to give before the real one, in order: a status and a body.
   final failFirst = <(int, String)>[];
 
-  /// Set to make the current token stop working, as one does after an hour.
-  bool expireToken = false;
+  /// What the sign-in hands out in place of a token of its own.
+  String? oddToken;
+
+  /// Makes every token so far stop working for good, as one does after an hour.
+  void expireToken() => _expired = _tokens;
+  var _expired = 0;
   bool refuseEveryToken = false;
 
   final submissions = <String, Map<String, Object?>>{};
@@ -120,11 +124,12 @@ class _FakeStore {
         );
       }
       _tokens++;
-      return (200, {'access_token': 'token-$_tokens'});
+      return (200, {'access_token': oddToken ?? 'token-$_tokens'});
     }
     final token = request.headers.value('authorization');
-    if (refuseEveryToken || expireToken || token != 'Bearer token-$_tokens') {
-      expireToken = false;
+    if (refuseEveryToken ||
+        _tokens <= _expired ||
+        token != 'Bearer token-$_tokens') {
       return (401, {'message': 'no'});
     }
     final match = RegExp(
@@ -248,9 +253,28 @@ void main() {
 
     test('a token that ran out is replaced', () async {
       await client.app(_appId);
-      store.expireToken = true;
+      store.expireToken();
 
       expect((await client.app(_appId))['id'], _appId);
+      expect(
+        store.requests.where((r) => r.contains('oauth2/token')),
+        hasLength(2),
+      );
+    });
+
+    test('a token that cannot be sent is not quoted in the error', () {
+      store.oddToken = 'half\nother-half';
+
+      return expectLater(
+        client.app(_appId),
+        throwsA(
+          isA<MicrosoftStoreException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('cannot be sent'), isNot(contains('half'))),
+          ),
+        ),
+      );
     });
 
     test('a credential the Store refuses is refused, not asked again', () {
@@ -340,6 +364,83 @@ void main() {
       addTearDown(waiting.close);
 
       await expectLater(waiting.app(_appId), _refusal('did not answer'));
+    });
+  });
+
+  group('an answer of another shape', () {
+    // Never an empty answer with exit 0: a script reads that as "no build yet".
+    Future<void> refused(String text) async {
+      for (final cmd in MicrosoftRead.values) {
+        final result = await run(cmd, []);
+        expect(result.code, 1, reason: cmd.name);
+        expect(result.out, isEmpty, reason: cmd.name);
+        expect(result.err, contains(text), reason: cmd.name);
+      }
+    }
+
+    test('a submission that cannot be named', () async {
+      for (final reference in [
+        {'id': 42},
+        <String, Object?>{},
+        'one',
+      ]) {
+        store.flights
+          ..clear()
+          ..add({
+            'flightId': 'f1',
+            'friendlyName': 'Testers',
+            'pendingFlightSubmission': reference,
+          });
+        await refused('a submission without an id');
+      }
+    });
+
+    test('a flight that cannot be named', () async {
+      store.flights.add({'friendlyName': 'Testers'});
+
+      await refused('a flight without an id');
+    });
+
+    test('a list of flights that is not one', () async {
+      for (final page in [
+        '{}',
+        '{"value": {}}',
+        '{"value": ["Testers"]}',
+        '{"value": [], "@nextLink": 2}',
+      ]) {
+        await client.app(_appId);
+        store.failFirst.add((200, page));
+        await expectLater(client.flights(_appId), _refusal('list of flights'));
+      }
+    });
+
+    test('a page of flights that goes missing', () async {
+      await client.app(_appId);
+      store.failFirst.addAll([
+        (200, '{"value": [], "@nextLink": "applications/x/listflights"}'),
+        (404, '{}'),
+      ]);
+
+      await expectLater(client.flights(_appId), _refusal('(404)'));
+    });
+
+    test('a list of flights without an end', () async {
+      await client.app(_appId);
+      const page = '{"value": [], "@nextLink": "again"}';
+      store.failFirst.addAll([(200, page), (200, page), (500, '')]);
+
+      await expectLater(client.flights(_appId), _refusal('has no end'));
+    });
+
+    test('names that are not text are left out', () async {
+      store.app['primaryName'] = 42;
+      store.flights.add({'flightId': 'f1', 'friendlyName': 42});
+
+      final result = await run(MicrosoftRead.status, []);
+
+      expect(result.code, 0);
+      expect(result.out, startsWith('==> unnamed app'));
+      expect(result.out, contains('flight f1\n'));
     });
   });
 
@@ -723,6 +824,11 @@ void main() {
       expect(
         () => MicrosoftStoreCredentials.fromEnvironment(environment(' \n')),
         _refusal('is empty'),
+      );
+      File('${dir.path}/secret').writeAsBytesSync([0xff, 0xfe]);
+      expect(
+        () => MicrosoftStoreCredentials.fromEnvironment(environment(null)),
+        _refusal('cannot be read'),
       );
     });
 

@@ -76,9 +76,6 @@ class StoreSubmission {
   factory StoreSubmission.fromJson(Map<String, dynamic> json) {
     List<Map<String, dynamic>> list(Object? value) =>
         value is List ? value.whereType<Map<String, dynamic>>().toList() : [];
-    String? text(Object? value) =>
-        value is String && value.isNotEmpty ? value : null;
-
     final details = json['statusDetails'];
     final options = json['packageDeliveryOptions'];
     final rollout = options is Map ? options['packageRollout'] : null;
@@ -87,7 +84,7 @@ class StoreSubmission {
         : null;
     return StoreSubmission(
       id: '${json['id']}',
-      rawState: text(json['status']),
+      rawState: _text(json['status']),
       packages: [
         for (final package in list(
           json['flightPackages'] ?? json['applicationPackages'],
@@ -95,8 +92,8 @@ class StoreSubmission {
           // On its way out: it is listed until the submission is published.
           if (package['fileStatus'] != 'PendingDelete') ...[
             StorePackage(
-              version: text(package['version']),
-              architecture: text(package['architecture']),
+              version: _text(package['version']),
+              architecture: _text(package['architecture']),
             ),
           ],
         ],
@@ -116,7 +113,7 @@ class StoreSubmission {
       reports: [
         for (final report in list(
           details is Map ? details['certificationReports'] : null,
-        )) ...[?text(report['reportUrl'])],
+        )) ...[?_text(report['reportUrl'])],
       ],
     );
   }
@@ -247,7 +244,7 @@ Future<StoreStatus> readStoreStatus(
 ) async {
   final app = await client.app(appId);
   return StoreStatus(
-    name: app['primaryName'] as String?,
+    name: _text(app['primaryName']),
     audiences: [
       await _public(client, appId, app),
       for (final flight in await client.flights(appId)) ...[
@@ -311,9 +308,15 @@ Future<StoreAudience> _flight(
   String appId,
   Map<String, dynamic> flight,
 ) async {
-  final id = flight['flightId'] as String;
+  final id = _text(flight['flightId']);
+  if (id == null) {
+    throw MicrosoftStoreException(
+      'the Microsoft Store named a flight without '
+      'an id',
+    );
+  }
   return StoreAudience(
-    flightName: flight['friendlyName'] as String? ?? id,
+    flightName: _text(flight['friendlyName']) ?? id,
     published: await _submission(
       client,
       appId,
@@ -329,6 +332,9 @@ Future<StoreAudience> _flight(
   );
 }
 
+String? _text(Object? value) =>
+    value is String && value.isNotEmpty ? value : null;
+
 /// The submission a `{id, resourceLocation}` names, or null when there is none.
 Future<StoreSubmission?> _submission(
   MicrosoftStoreClient client,
@@ -336,9 +342,16 @@ Future<StoreSubmission?> _submission(
   Object? reference, {
   String? flightId,
 }) async {
-  final id = reference is Map ? reference['id'] : null;
-  if (id is! String || id.isEmpty) {
+  if (reference == null) {
     return null;
+  }
+  // There is a submission, so not being able to name it is a failure. Passing
+  // it off as none would tell a script that the build is not there.
+  final id = reference is Map ? _text(reference['id']) : null;
+  if (id == null) {
+    throw MicrosoftStoreException(
+      'the Microsoft Store named a submission without an id',
+    );
   }
   return StoreSubmission.fromJson(
     await client.submission(appId, id, flightId: flightId),

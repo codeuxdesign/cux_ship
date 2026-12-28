@@ -652,7 +652,7 @@ class ProjectConfig {
     if (value is! String) {
       throw ProjectException(
         '$cuxShipConfigFile: $key must be a string, and is a '
-        '${value.runtimeType}',
+        '${value.runtimeType}. Put it in quotes',
       );
     }
     return value;

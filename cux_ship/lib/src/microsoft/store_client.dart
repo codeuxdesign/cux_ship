@@ -80,7 +80,14 @@ class MicrosoftStoreCredentials {
         '$clientSecretPathVar points at $path, which does not exist',
       );
     }
-    final secret = file.readAsStringSync().trim();
+    final String secret;
+    try {
+      secret = file.readAsStringSync().trim();
+    } on FileSystemException catch (e) {
+      throw MicrosoftStoreException(
+        'the client secret at $path cannot be read: ${e.message}',
+      );
+    }
     if (secret.isEmpty) {
       throw MicrosoftStoreException('the client secret at $path is empty');
     }
@@ -149,25 +156,41 @@ class SubmissionApiClient implements MicrosoftStoreClient {
   @override
   Future<List<Map<String, dynamic>>> flights(String appId) async {
     final found = <Map<String, dynamic>>[];
+    final asked = <String>{};
     String? next = 'applications/${Uri.encodeComponent(appId)}/listflights';
     while (next != null) {
+      if (!asked.add(next)) {
+        throw MicrosoftStoreException(
+          'the Microsoft Store names the same page of flights twice, so the '
+          'list has no end',
+        );
+      }
       final Map<String, dynamic> page;
       try {
         page = await _get(next);
       } on MicrosoftStoreException catch (e) {
         // Documented as "No package flights were found", not as an error. An
-        // app that does not exist has already failed in [app].
-        if (e.status == 404) {
+        // app that does not exist has already failed in [app]. Only the first
+        // page can say it: a later one going missing leaves a list with a hole.
+        if (e.status == 404 && asked.length == 1) {
           return found;
         }
         rethrow;
       }
-      found.addAll(
-        (page['value'] as List? ?? const []).cast<Map<String, dynamic>>(),
-      );
-      // Relative to `…/v1.0/my/`, and only ever used so. The token goes along,
-      // so an absolute address here must not be followed.
-      next = page['@nextLink'] as String?;
+      final flights = page['value'];
+      final link = page['@nextLink'];
+      if (flights is! List ||
+          !flights.every((f) => f is Map<String, dynamic>) ||
+          link is! String?) {
+        throw MicrosoftStoreException(
+          'the Microsoft Store answered with a list of flights this tool '
+          'cannot read',
+        );
+      }
+      found.addAll(flights.cast<Map<String, dynamic>>());
+      // Relative to `…/v1.0/my/`, and [_get] only ever appends it there, so the
+      // token goes to no other host whatever this says.
+      next = link;
     }
     return found;
   }
@@ -245,6 +268,12 @@ class SubmissionApiClient implements MicrosoftStoreClient {
     final token = _object(response, 'the sign-in')['access_token'];
     if (token is! String || token.isEmpty) {
       throw MicrosoftStoreException('the sign-in answered without a token');
+    }
+    // `http` quotes a header it cannot send in its error, token and all.
+    if (!RegExp(r'^[\x21-\x7e]+$').hasMatch(token)) {
+      throw MicrosoftStoreException(
+        'the sign-in answered with a token that cannot be sent',
+      );
     }
     return token;
   }

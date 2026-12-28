@@ -555,8 +555,13 @@ turned down, its reasons and the link to the certification report follow.
 configured flight, of another with `--flight`, or of everyone with `--public`.
 It answers what can be installed now. **`--submitted` also counts a build that
 Microsoft has accepted and not published yet**, since certification can take
-days. When there is no build, or its version carries no number, it prints
-nothing and exits 0; a failure to ask exits non-zero.
+days. When there is no build it prints nothing and exits 0; a failure to ask
+exits non-zero.
+
+The number is the third one of the package's version, so it is only a build
+number for packages versioned by `microsoft package-version`. **For the older
+`2.0.1.0` it prints the patch, `1`**, since nothing in the version tells the two
+apart; for `2.0.0.0` it prints nothing.
 
 ### Recording which commit an upload came from
 
