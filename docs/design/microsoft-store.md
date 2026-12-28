@@ -432,10 +432,12 @@ one-way part, and §7's fifth check is what shows that it works.
 
 Status: **open**.
 
-- **Can a public submission carry a package with the version the flight already
-  has?** Partner Center's own copy function does exactly that, so it should. If
-  uploading the same file again is refused, `submit` is the wrong shape and the
-  last step stays in Partner Center. Ask this before building step 4.
+- **Does the API take a file again that a flight already has?** Partner Center
+  does: on 2026-12-28 the very file that was live in a flight was uploaded to a
+  public draft and came out as validated, and the draft was deleted unsent. So
+  `submit` has the right shape. The API reads a package only after the commit, so
+  the first public release is what shows it there. The one refusal seen is of the
+  same package twice in one submission.
 - **Can a first submission that failed be filled in again?** §4 tries it with
   `--replace-pending`, since deleting it would delete the flight.
 - **What does the API call the architecture of a bundle?** Undocumented, so a
