@@ -7,7 +7,8 @@
 **`microsoft submit`** sends an `.msix` or `.msixbundle` to everyone. It takes
 the file again, refuses a build the testers of the flight do not have unless
 `--untested` is given, and writes *What's new* from the changelog in every
-language of the listing. `[windows]` entries belong to it, and
+language of the listing. `[windows]` entries belong to it and may name Android,
+which only the App Store's rules forbid, and
 `CHANGELOG.<language>.md` is found however Microsoft spells the language. It
 stops when Microsoft reports a price that cannot be sent back, since going on
 could make a paid app free. The app has to have been published once from Partner
@@ -17,12 +18,6 @@ works.
 **`verify` checks the length of the notes for Windows**, 1500 characters, in a
 project with a `microsoft:` block in `.cux-ship.yaml`. In any other project
 nothing changes.
-
-### Fixed
-
-**Notes for Windows may name Android.** The refusal of App Review Guideline
-2.3.10 applied to every platform but `android`, and now only to `ios` and
-`macos`.
 
 ## 4.5.0-dev.10
 

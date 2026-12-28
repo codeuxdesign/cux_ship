@@ -623,8 +623,9 @@ the exit codes and `--dry-run` are those of `microsoft upload`. **Send the file
 and manifest the testers' build came from**, not a fresh build: the Store names
 a package's version and not its digest, so the two cannot be told apart.
 
-**It refuses a build the testers of the flight do not have.** `--untested` sends
-it anyway, and then needs no flight.
+**It refuses a build the testers of the flight do not have.** The Store only
+says what they have now, so a build they had before a newer one is refused as
+well. `--untested` sends it anyway, and then needs no flight.
 
 ***What's new* comes from `CHANGELOG.md`**, or another file with `--changelog`,
 in every language the listing has. An entry marked `[windows]` is for this Store,

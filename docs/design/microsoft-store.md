@@ -1,15 +1,17 @@
 # The Microsoft Store — flights first, everyone second
 
-Status: **decided**, 28 December 2026. Steps 1 to 3 of §8 are built: the package
-reader and its cross-check, the credential, the reads, and the upload to a
-flight. No upload has been made to an account yet.
+Status: **decided**, 28 December 2026. Steps 1 to 4 of §8 are built: the package
+reader and its cross-check, the credential, the reads, the upload to a flight,
+and `submit`. One package was uploaded to a flight and published to it. Nothing
+has been submitted to the public yet.
 
 AuthPass is in the Microsoft Store. CI builds its `.msix`, and a person uploads
 it in Partner Center. This proposes `cux_ship microsoft`, so that a build goes
 to a test group by command and to everyone by a second, separate command.
 
 It is written from Microsoft's documentation and the source of Microsoft's own
-CLI. **Only the reads were tried against an account**, once, on 28 December 2026.
+CLI. **The reads, one upload to a flight and a dry run of `submit` were tried
+against an account**, on 28 December 2026.
 Where the documentation is silent the text says *unmeasured*, and §9 collects those.
 
 ## The decisions
@@ -60,6 +62,10 @@ that its file is the one testers ran. It verifies the file against its manifest,
 and **refuses unless the flight holds that same version**, with `--untested` to
 say otherwise. A line in the confirmation would not be enough: under `--yes`
 nobody reads it.
+
+A flight names only what it holds now, so a tested build that a newer one has
+replaced is refused too. Then `--untested` is the way, and says more than it
+means.
 
 A rebuild of the same commit under the same number still passes. The `sha256` in
 the `uploaded/` tag cannot close that, because one tag serves every store and
@@ -248,7 +254,7 @@ is unmeasured. A submission about to be deleted is read once more after the
 confirmation, and one that changed by then is left alone.
 
 What is *published* is asked first: this same build exits 0, and a higher one
-for the same processor is a refusal, since no tester would be offered the lower.
+for the same processor is a refusal, since nobody would be offered the lower.
 
 **The state is asked before the build.** A run killed between adding its package
 and committing leaves a draft that names this very build. Matching on the build
@@ -446,8 +452,9 @@ Status: **open**.
   bundle always replaces a bundle.
 - **Can a submission in certification be deleted by the API?** Decision 3 does
   not depend on it.
-- **How long does certification of a flight take in practice?** The only figure
-  is "up to three business days".
+- **How long does certification of a flight take in practice?** The documented
+  figure is "up to three business days". The first build took two hours at most.
+- **Is the Developer role enough to submit to the public?** It is for a flight.
 
 ## Sources
 

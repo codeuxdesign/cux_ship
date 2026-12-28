@@ -1301,6 +1301,28 @@ void main() {
       }
     });
 
+    test('leaves no old text in a listing for Windows 8', () async {
+      final english =
+          (store.publicPublished!['listings']! as Map)['en-us'] as Map;
+      english['platformOverrides'] = <String, Object?>{
+        'Windows81': {'title': 'Old', 'releaseNotes': 'what it said'},
+        'Windows80': {'title': 'Older'},
+      };
+      await submit();
+
+      expect(
+        ((store.sent!['listings']! as Map)['en-us']
+            as Map)['platformOverrides'],
+        {
+          'Windows81': {
+            'title': 'Old',
+            'releaseNotes': '- New for all.\n- On Android phones too.',
+          },
+          'Windows80': {'title': 'Older'},
+        },
+      );
+    });
+
     test('takes a translation, however its file spells the language', () async {
       File(
         '${dir.path}/CHANGELOG.de-DE.md',
@@ -1465,6 +1487,17 @@ void main() {
             buildNumber: '1',
           ),
           'which changelog?',
+        ),
+        (
+          const MicrosoftWriteDefaults(
+            appId: 'a',
+            flight: 'f',
+            artifact: 'x.msix',
+            versionName: '1.0.0',
+            buildNumber: '1',
+            changelog: 'NONE.md',
+          ),
+          'no such changelog: NONE.md',
         ),
       ]) {
         final result = await submit(defaults: defaults);

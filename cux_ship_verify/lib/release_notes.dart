@@ -15,8 +15,8 @@
 //
 // **The grammar, in one place.** A `## <version>` heading opens a section,
 // newest first. Each `-` or `*` bullet is an entry; indented lines continue it.
-// An entry that begins `[android]`, `[ios]`, `[macos]`, or a comma list of
-// those — `- [ios, macos] Drag files in` — reaches only those platforms and
+// An entry that begins `[android]`, `[ios]`, `[macos]`, `[windows]`, or a comma
+// list of those — `- [ios, macos] Drag files in` — reaches only those platforms and
 // has the prefix stripped; an entry with no prefix reaches every store. That
 // last rule is the one that bites: App Review Guideline 2.3.10 rejects
 // metadata naming another mobile platform, so an unscoped entry about Android

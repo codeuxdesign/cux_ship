@@ -304,6 +304,9 @@ Future<int> runMicrosoftWrite(
       'Without one, the last release\'s "What\'s new" would go out again',
     );
   }
+  if (changelog != null && !File(changelog).existsSync()) {
+    return fail('no such changelog: $changelog');
+  }
   final package = _Package.read(
     artifact,
     versionName: versionName,
@@ -333,7 +336,8 @@ Future<int> runMicrosoftWrite(
       cmd: cmd,
       store: store,
       appId: appId,
-      flightId: audience.flightId,
+      // Null is everyone, so for `upload` it must never get through.
+      flightId: public ? null : audience.flightId!,
       isNew: audience.published == null,
       package: package,
       out: out,
@@ -422,7 +426,8 @@ Future<int> runMicrosoftWrite(
         return fail(
           'the testers do not have ${package.version}:\n'
           '${_describe(testers)}\n'
-          '  Give it to them first with `microsoft upload`, or pass '
+          '  Give it to them first with `microsoft upload`. If they had it and '
+          'have moved on to a newer one, or for a build nobody tried, pass '
           '--untested.',
         );
       }
@@ -735,6 +740,17 @@ class _Upload {
               'baseListing': {
                 ...listing['baseListing'] as Map<String, dynamic>,
                 'releaseNotes': whatsNew(language),
+              },
+              // Listings of their own for Windows 8, which old apps still have.
+              if (listing['platformOverrides']
+                  case final Map<String, dynamic> overrides) ...{
+                'platformOverrides': {
+                  for (final MapEntry(:key, :value) in overrides.entries) ...{
+                    key: value is Map && value.containsKey('releaseNotes')
+                        ? {...value, 'releaseNotes': whatsNew(language)}
+                        : value,
+                  },
+                },
               },
             },
           },
