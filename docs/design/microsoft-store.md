@@ -310,8 +310,8 @@ key is: a build that echoes its environment has already leaked a key once.
    create one there at no charge.
 2. In User management → Microsoft Entra applications, create an application and
    give it the **Developer** role. Microsoft documents Manager, which can also
-   change users, roles and tenants. Developer is enough for the reads, and is
-   described as enough to upload and submit; step 3 finds out. This needs an account that is Manager in Partner
+   change users, roles and tenants. Developer is enough for the reads, for
+   creating a flight, and for uploading to one and committing. This needs an account that is Manager in Partner
    Center and global administrator in the tenant.
 3. Add a key. It is shown once, and **it expires**; the date is on that page.
 4. Create a tester group and a package flight using it. A flight made in Partner
@@ -417,7 +417,7 @@ Each is one pull request, and each is useful if the next never happens.
    `build-number`. One step, because a credential nothing reads cannot be tried.
    **Built**, and `status` run against the account.
 3. **`microsoft upload`**: flights, §4's table, the tag, and exit code 7.
-   **Built**, and not yet run against the account. The name check of §6 widens
+   **Built**, and the first package was accepted on 2026-12-28. The name check of §6 widens
    to `submit` with step 4.
 4. **`microsoft submit`**, with *What's new* and the price guard.
 5. **Rollouts**: `submit --rollout` together with `microsoft rollout`. Not
@@ -440,8 +440,6 @@ Status: **open**.
   `--replace-pending`, since deleting it would delete the flight.
 - **What does the API call the architecture of a bundle?** Undocumented, so a
   bundle always replaces a bundle.
-- **Is the Developer role enough to create and commit a submission?** It is
-  enough to read.
 - **Can a submission in certification be deleted by the API?** Decision 3 does
   not depend on it.
 - **How long does certification of a flight take in practice?** The only figure
