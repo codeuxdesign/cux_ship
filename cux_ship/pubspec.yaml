@@ -54,6 +54,12 @@ environment:
 resolution: workspace
 
 dependencies:
+  # The zip an `.msix` is. **It adds no package to a consumer's lockfile**:
+  # `image` already depends on it. But image 4.5.2 is the first that takes
+  # archive 4, so a consumer locked to an older image moves both. The other archive readers spawn `unzip`, and this one
+  # cannot, because the format is built on Windows — see
+  # lib/src/microsoft/package_identity.dart.
+  archive: ^4.0.0
   args: ^2.4.0
   # For `deps install`, which verifies a download against a pinned hash before
   # it is moved into place and made executable. That check is the difference

@@ -38,6 +38,7 @@ import 'src/keychain.dart';
 import 'src/listing_requirements.dart';
 import 'src/locale_notes.dart';
 import 'src/manifest_cli.dart';
+import 'src/microsoft/cli.dart';
 import 'src/placed.dart';
 import 'src/play/cli.dart';
 import 'src/project.dart';
@@ -84,6 +85,7 @@ CommandRunner<void> buildRunner() {
   return runner
     ..addCommand(_AppstoreCommand())
     ..addCommand(_PlayCommand())
+    ..addCommand(_MicrosoftCommand())
     ..addCommand(_StorefrontCommand())
     ..addCommand(_ReleaseCommand())
     ..addCommand(_ManifestCommand())
@@ -845,6 +847,46 @@ class _ManifestWriteCommand extends Command<void> {
       runManifestWrite(argResults!);
     } on ReleaseException catch (e) {
       stderr.writeln('cux_ship manifest write: ${e.message}');
+      exitCode = 1;
+    }
+  }
+}
+
+// -------------------------------------------------------------- microsoft
+
+class _MicrosoftCommand extends Command<void> {
+  _MicrosoftCommand() {
+    addSubcommand(_PackageVersionCommand());
+  }
+
+  @override
+  String get name => 'microsoft';
+
+  @override
+  String get description => 'Microsoft Store: the version a package carries.';
+}
+
+class _PackageVersionCommand extends Command<void> {
+  @override
+  final ArgParser argParser = buildPackageVersionParser();
+
+  @override
+  String get name => 'package-version';
+
+  @override
+  String get description =>
+      'Print the version to give the .msix of one build, and nothing else, for '
+      'scripts: 2.0.1 build 2196 is 2.0.2196.0. Offline.';
+
+  @override
+  void run() {
+    try {
+      runPackageVersion(
+        argResults!,
+        projectVersionName: _project(this).versionName,
+      );
+    } on ReleaseException catch (e) {
+      stderr.writeln('cux_ship microsoft package-version: ${e.message}');
       exitCode = 1;
     }
   }

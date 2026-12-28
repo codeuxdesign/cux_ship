@@ -61,7 +61,8 @@ of the bytes and refuse a manifest that disagrees with its artifact.**
 | `aab` | `base/manifest/AndroidManifest.xml` → `versionCode`, `versionName` | zip entry + a minimal aapt2-proto walker, **§5** | to be priced |
 | `apk` | `AndroidManifest.xml` → `versionCode`, `versionName` | zip entry + a binary-XML (axml) reader — **built**, ahead of the producer that needed it | ~170 lines: a string pool and one element's attributes |
 | `pkg` | `<component>.pkg/PackageInfo` → the `<bundle>` the component says it is versioned by | `xar` for two metadata members + an XML read — **built**, §8 | ~110 lines, and no payload is decompressed |
-| `dmg`, `msix`, `snap`, `deb`, archives | — | none | **trusted, and said out loud** — see below |
+| `msix`, `msixbundle` | `AppxManifest.xml`, `AppxMetadata/AppxBundleManifest.xml` → `Identity`'s one four-number version | zip entry via `package:archive` + an XML read — **built**, [microsoft-store.md](microsoft-store.md) §3 | small |
+| `dmg`, `snap`, `deb`, archives | — | none | **trusted, and said out loud** — see below |
 
 **A format without a reader is trusted loudly, never silently.** The check
 prints its effective coverage — `cross-check: versionCode ok, versionName ok`

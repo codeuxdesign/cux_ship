@@ -27,6 +27,8 @@ import 'dart:typed_data';
 
 import 'package:xml/xml.dart';
 
+import 'microsoft/package_identity.dart';
+import 'microsoft/package_version.dart';
 import 'release.dart' show ReleaseException;
 
 /// The version name and build number an artifact carries internally.
@@ -35,6 +37,7 @@ class BakedFacts {
     required this.versionName,
     required this.buildNumber,
     required this.source,
+    this.packageVersion,
   });
 
   /// `versionName` / `CFBundleShortVersionString`.
@@ -45,6 +48,14 @@ class BakedFacts {
 
   /// Where these were read from, for a message that names its evidence.
   final String source;
+
+  /// The four-number version of a Windows package, which is the only version it
+  /// carries — so [versionName] and [buildNumber] are null beside it.
+  ///
+  /// **Not split into those two here, because the bytes do not say how.**
+  /// `2.0.13.0` is build 13 of some 2.0, or 2.0.13 with no build number in it.
+  /// Only the manifest being compared can tell, so `describeCrossCheck` does.
+  final PackageVersion? packageVersion;
 }
 
 /// One protobuf field: its number, wire type, and payload.
@@ -823,12 +834,27 @@ BakedFacts readApkFacts(String path) {
   );
 }
 
+/// What an `.msix` or `.msixbundle` says about itself.
+BakedFacts readMsixFacts(String path, String format) {
+  final identity = readPackageIdentity(path, format);
+  final entry = packageManifestEntry(format);
+  return BakedFacts(
+    versionName: null,
+    buildNumber: null,
+    // The Store goes by the bundle's own version, so one that differs is said.
+    source: identity.version == identity.applicationVersion
+        ? entry
+        : '$entry, in a bundle versioned ${identity.version}',
+    packageVersion: identity.applicationVersion,
+  );
+}
+
 /// What [artifactPath] says about itself, or null when its format has no
 /// reader.
 ///
 /// **Null means "no reader exists for this format", and nothing else.** It is a
-/// real answer the caller must report: `dmg`, `msix`, `snap`, `deb` and plain
-/// archives are trusted, and saying so is what keeps "not checked" from reading
+/// real answer the caller must report: `dmg`, `snap`, `deb` and plain archives
+/// are trusted, and saying so is what keeps "not checked" from reading
 /// like "checked and fine".
 ///
 /// A reader that *exists and fails* throws instead, and that distinction is the
@@ -843,5 +869,6 @@ BakedFacts? readBakedFacts(String artifactPath, String? format) =>
       'apk' => readApkFacts(artifactPath),
       'ipa' => readIpaFacts(artifactPath),
       'pkg' => readPkgFacts(artifactPath),
+      'msix' || 'msixbundle' => readMsixFacts(artifactPath, format!),
       _ => null,
     };
