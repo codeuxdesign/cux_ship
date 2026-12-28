@@ -41,8 +41,8 @@ class ReadyCommand extends CandidateCommand {
     refuseStrayArguments();
 
     final table = readTable();
-    final build = candidateBuild();
     final release = candidateRelease();
+    final build = candidateBuild(version: release, table: table);
 
     final readiness = Readiness.of(
       table: table,

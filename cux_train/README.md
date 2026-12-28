@@ -415,13 +415,32 @@ A backslash keeps its character unless there is a reason to escape it, which
 is a deliberate difference from a shell: `C:\tools\ship.exe` stays that path
 instead of becoming `C:toolsship.exe`, while `one\ two` is still one argument.
 
-**The candidate is named, never guessed**, which is why both `--build` and
-`--release` are required rather than defaulted. A build number does not say
-which release it belongs to — one version is two dozen builds — and the newest
-`uploaded/` tag is routinely a pull request's, so a grid that inferred either
-would be confidently about the wrong thing. The plan allows reading the build
-from `refs/buildnumbers` for the tip of `stable`; that is not wired yet, and
-the refusal says so rather than letting the omission read as the design.
+**The candidate is read, never guessed.** Both `--build` and `--release` may
+be left out, and each then comes from one place that knows it, with no
+fallback to a second:
+
+- **`--release`** is the version in the app's `pubspec.yaml`, without its
+  `+build`. The app is found as `cux_ship` finds it: `CUX_SHIP_APP_DIR`, then
+  `app-dir` in `.cux-ship.yaml`, then the repository's top level. A directory
+  that is missing or outside the repository is refused, as it is there.
+- **`--build` for `internal`** is the number git-buildnumber allocated for
+  HEAD, because that stage dispatches HEAD and builds HEAD. It is read and
+  never claimed: a commit with no number is refused with the `buildnumber
+  generate` to run. So is a pubspec whose version differs from HEAD's, unless
+  `--release` names one. The number refs are fetched first, under `--dry-run`
+  too, and the remote's numbers replace any allocated here and never pushed.
+- **`--build` for every other verb** is the newest build of the release that
+  finished `internal`, because those verbs promote what `internal` sent. That
+  means a `promoted/<destination>/internal/` record from every destination
+  whose internal step is not `wait` or `none`, and a `refused/` one from none.
+  A build only some of them recorded is passed over for the one before it, so
+  after an `internal` that stopped halfway, pass `--build N` to look at that
+  build. Not the newest `uploaded/` tag, which is routinely a pull request's
+  or a development build's. The tags are read as this checkout has them, so
+  fetch them first if `internal` ran elsewhere.
+
+When the source has no answer the verb refuses and names the flag. Absence and
+a wrong answer must not look alike, which is why there is no fallback.
 
 The plan, the measurements behind it and the questions still open are in
 [docs/design/release-train.md](../docs/design/release-train.md); what a second

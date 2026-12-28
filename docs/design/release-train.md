@@ -976,8 +976,11 @@ Status: **open**.
   tag at that commit, the artifact server's manifest and snap `edge` all
   agree on, while the highest `uploaded/` tag says 2219. So the invariant
   this document's five verbs rest on — *the same build* moving through
-  audiences — does not hold at a consumer like AuthPass unless the release
-  candidate is **named** rather than inferred from the newest record. That is a
+  audiences — does not hold at a consumer like AuthPass if the release
+  candidate is inferred from the newest `uploaded/` tag. It has to be **named**
+  with `--build`, or read from a record only the train writes: HEAD's allocated
+  number for `internal`, and the build that finished `internal` for the rest
+  ([authpass-on-the-train.md](authpass-on-the-train.md) §3). That is a
   requirement on `cux_train`, and it is the one finding of this pair that
   changes the design.
 
